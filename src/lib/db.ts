@@ -1,10 +1,23 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_SLA } from './constants';
 
-export const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+function resolveDataDir(): string {
+  if (process.env.DATA_DIR) return process.env.DATA_DIR;
+  if (process.env.VERCEL) return path.join(os.tmpdir(), 'seg-onedesk-data');
+  const localDir = path.join(process.cwd(), 'data');
+  try {
+    fs.accessSync(process.cwd(), fs.constants.W_OK);
+    return localDir;
+  } catch {
+    return path.join(os.tmpdir(), 'seg-onedesk-data');
+  }
+}
+
+export const DATA_DIR = resolveDataDir();
 export const FILES_DIR = path.join(DATA_DIR, 'files');
 const DB_PATH = path.join(DATA_DIR, 'onedesk.sqlite3');
 
