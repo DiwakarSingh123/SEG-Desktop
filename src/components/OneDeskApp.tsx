@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { INSTITUTIONS } from '@/lib/constants';
 
 interface User {
   id: number;
@@ -323,9 +324,13 @@ export default function OneDeskApp() {
 
   const orgs = useMemo(
     () =>
-      [...new Set([...staff.map((s) => s.org), ...vendors.map((v) => v.org)])].filter(
-        (x) => x !== 'GROUP'
-      ),
+      [
+        ...new Set([
+          ...INSTITUTIONS.map(([code]) => code),
+          ...staff.map((s) => s.org),
+          ...vendors.map((v) => v.org),
+        ]),
+      ].filter((x) => x !== 'GROUP'),
     [staff, vendors]
   );
 
@@ -1447,13 +1452,31 @@ export default function OneDeskApp() {
                         {x.id === me.id ? (
                           'Current account'
                         ) : (
-                          <button
-                            type="button"
-                            className="btn"
-                            onClick={() => setModal({ type: 'edituser', id: x.id })}
-                          >
-                            Edit access
-                          </button>
+                          <div className="actions">
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => setModal({ type: 'edituser', id: x.id })}
+                            >
+                              Edit access
+                            </button>
+                            <button
+                              type="button"
+                              className="btn danger"
+                              onClick={async () => {
+                                if (!window.confirm(`Delete user "${x.name}" (${x.username})?`)) return;
+                                try {
+                                  await api(`staff/${x.id}/delete`, {});
+                                  await refresh();
+                                  toast('User deleted');
+                                } catch (err) {
+                                  toast((err as Error).message);
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -1679,6 +1702,28 @@ export default function OneDeskApp() {
               onClick={() => setModal({ type: 'newpay', id })}
             >
               Prepare payment
+            </button>
+          );
+        }
+        if (hasRole('admin')) {
+          actionButtons.push(
+            <button
+              key="db"
+              type="button"
+              className="btn danger"
+              onClick={async () => {
+                if (!window.confirm(`Delete BILL-${id} (${b.title}) and its linked records?`)) return;
+                try {
+                  await api(`bills/${id}/delete`, {});
+                  setModal(null);
+                  await refresh();
+                  toast('Bill deleted');
+                } catch (err) {
+                  toast((err as Error).message);
+                }
+              }}
+            >
+              Delete bill
             </button>
           );
         }
@@ -2068,7 +2113,14 @@ export default function OneDeskApp() {
               <label className="field">
                 Institution
                 {isGlobal ? (
-                  <input name="org" defaultValue={orgs[0] || 'SIU'} required />
+                  <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
+                    {INSTITUTIONS.map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                    <option value="SIU">SIU</option>
+                  </select>
                 ) : (
                   <input name="org" defaultValue={me.org} readOnly />
                 )}
@@ -2533,7 +2585,14 @@ export default function OneDeskApp() {
               <label className="field">
                 Institution
                 {isGlobal ? (
-                  <input name="org" defaultValue={orgs[0] || 'SIU'} required />
+                  <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
+                    {INSTITUTIONS.map(([code, label]) => (
+                      <option key={code} value={code}>
+                        {label}
+                      </option>
+                    ))}
+                    <option value="SIU">SIU</option>
+                  </select>
                 ) : (
                   <input name="org" defaultValue={me.org} readOnly />
                 )}
@@ -2593,8 +2652,16 @@ export default function OneDeskApp() {
                 </select>
               </label>
               <label className="field">
-                Institution code
-                <input name="org" defaultValue="SIU" required />
+                Institution
+                <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
+                  {INSTITUTIONS.map(([code, label]) => (
+                    <option key={code} value={code}>
+                      {label}
+                    </option>
+                  ))}
+                  <option value="GROUP">GROUP — Group-wide (Admin / CEO / Chairman)</option>
+                  <option value="SIU">SIU</option>
+                </select>
               </label>
               <label className="field">
                 Department

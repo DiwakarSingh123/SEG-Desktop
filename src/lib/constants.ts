@@ -76,3 +76,12 @@ export const ROLE_PERMS: Record<string, Set<string>> = {
 };
 
 export const SESSION_HOURS = 12;
+
+export const INSTITUTIONS: Array<[string, string]> = [
+  ['SSITM', 'SSITM — Shivdan Singh Institute of Technology and Management'],
+  ['SITM', 'SITM — Saroj Institute of Technology and Management'],
+  ['LIP', 'LIP — Lucknow Institute of Pharmacy'],
+  ['SCL', 'SCL — Saroj College of Law'],
+  ['SCP', 'SCP — Saroj College of Pharmacy'],
+  ['SCEP', 'SCEP — Saroj College of Engineering and Polytechnic'],
+];
