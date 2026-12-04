@@ -21,7 +21,8 @@ export function handleError(err: unknown) {
     return NextResponse.json({ detail: err.message }, { status: err.status });
   }
   console.error(err);
-  return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
+  const msg = err instanceof Error && err.message ? err.message : 'Internal server error';
+  return NextResponse.json({ detail: msg }, { status: 500 });
 }
 
 export interface UserRow {
