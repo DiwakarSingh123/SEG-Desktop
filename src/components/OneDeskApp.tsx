@@ -1241,7 +1241,9 @@ export default function OneDeskApp() {
                         </td>
                         <td>{dt(x.created)}</td>
                         <td>
-                          <a href={`/api/documents/${x.id}/download`}>Download</a>
+                          <a href={`/api/documents/${x.id}/download`} target="_blank" rel="noopener noreferrer">
+                            Open / Download
+                          </a>
                         </td>
                       </tr>
                     ))
@@ -1886,7 +1888,9 @@ export default function OneDeskApp() {
                       <td>{d.title}</td>
                       <td>{nice(d.category)}</td>
                       <td>
-                        <a href={`/api/documents/${d.id}/download`}>{d.filename}</a>
+                        <a href={`/api/documents/${d.id}/download`} target="_blank" rel="noopener noreferrer">
+                          {d.filename}
+                        </a>
                       </td>
                     </tr>
                   ))

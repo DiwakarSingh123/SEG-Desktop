@@ -137,12 +137,13 @@ export async function POST(req: NextRequest) {
         storage: uploaded.url,
         public_id: uploaded.publicId,
         size: buf.length,
-        mime: 'application/octet-stream',
+        mime: file.type || 'application/octet-stream',
         created: nowIso(),
         bill: bill || null,
         task: task || null,
         payment: payment || null,
       });
+      await db.collection('file_blobs').insertOne({ id: newId, data: buf });
       await audit(db, u, 'upload', 'document', newId, title);
       return NextResponse.json({ id: newId });
     } catch (err) {
