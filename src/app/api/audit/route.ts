@@ -4,15 +4,23 @@ import { fail, handleError, requireUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
-    const db = getDb();
-    const u = requireUser(req, db);
+    const db = await getDb();
+    const u = await requireUser(req, db);
     if (!['admin', 'chairman', 'ceo'].includes(u.role)) {
       fail('Permission denied', 403);
     }
-    const rows = db
-      .prepare('SELECT a.*,u.name actor_name FROM audit a JOIN users u ON a.actor=u.id ORDER BY a.id DESC LIMIT 1000')
-      .all();
-    return NextResponse.json(rows);
+    const [events, users] = await Promise.all([
+      db.collection('audit').find({}, { projection: { _id: 0 } }).sort({ id: -1 }).limit(1000).toArray(),
+      db.collection('users').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+    ]);
+    const userMap = new Map(users.map((usr) => [Number(usr.id), String(usr.name)]));
+
+    return NextResponse.json(
+      events.map((a) => ({
+        ...a,
+        actor_name: userMap.get(Number(a.actor)) || '—',
+      }))
+    );
   } catch (err) {
     return handleError(err);
   }

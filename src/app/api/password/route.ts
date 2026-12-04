@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { pwCheck, pwHash, withTx } from '@/lib/db';
+import { getDb, pwCheck, pwHash } from '@/lib/db';
 import { audit, fail, handleError, requireUser, textval } from '@/lib/auth';
 
 export async function POST(req: NextRequest) {
@@ -8,15 +8,14 @@ export async function POST(req: NextRequest) {
     const nextPassword = textval(d, 'new', 200);
     if (nextPassword.length < 12) fail('Use at least 12 characters');
 
-    withTx((db) => {
-      const u = requireUser(req, db);
-      if (!pwCheck(String(d.old ?? ''), u.hash)) {
-        fail('Incorrect current password');
-      }
-      db.prepare('UPDATE users SET hash=? WHERE id=?').run(pwHash(nextPassword), u.id);
-      db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
-      audit(db, u, 'password_changed', 'user', u.id);
-    });
+    const db = await getDb();
+    const u = await requireUser(req, db);
+    if (!pwCheck(String(d.old ?? ''), u.hash)) {
+      fail('Incorrect current password');
+    }
+    await db.collection('users').updateOne({ id: u.id }, { $set: { hash: pwHash(nextPassword) } });
+    await db.collection('sessions').deleteMany({ user_id: u.id });
+    await audit(db, u, 'password_changed', 'user', u.id);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

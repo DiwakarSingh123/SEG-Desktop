@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb, nowIso, withTx } from '@/lib/db';
+import { getDb, nextId, nowIso } from '@/lib/db';
 import { audit, fail, handleError, inScope, need, requireUser, textval } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
-    const db = getDb();
-    const u = requireUser(req, db);
-    const rows = db
-      .prepare('SELECT id,name,org,gstin,contact FROM vendors ORDER BY name')
-      .all() as Array<Record<string, unknown>>;
+    const db = await getDb();
+    const u = await requireUser(req, db);
+    const rows = (await db
+      .collection('vendors')
+      .find({}, { projection: { _id: 0, bank_ref: 0, created: 0 } })
+      .sort({ name: 1 })
+      .toArray()) as Array<Record<string, unknown>>;
     return NextResponse.json(rows.filter((x) => inScope(u, String(x.org))));
   } catch (err) {
     return handleError(err);
@@ -18,24 +20,28 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const d = (await req.json()) as Record<string, unknown>;
-    const id = withTx((db) => {
-      const u = requireUser(req, db);
-      need(u, 'vendor_manage');
-      const org = textval(d, 'org');
-      if (!inScope(u, org)) fail('Outside your institution', 403);
-      try {
-        const res = db
-          .prepare('INSERT INTO vendors(name,org,gstin,contact,bank_ref,created) VALUES(?,?,?,?,?,?)')
-          .run(textval(d, 'name'), org, textval(d, 'gstin', 30, false), textval(d, 'contact', 200, false), '', nowIso());
-        const newId = Number(res.lastInsertRowid);
-        audit(db, u, 'create', 'vendor', newId);
-        return newId;
-      } catch (err: unknown) {
-        if (String(err).includes('UNIQUE')) fail('Vendor already exists');
-        throw err;
-      }
+    const db = await getDb();
+    const u = await requireUser(req, db);
+    need(u, 'vendor_manage');
+    const org = textval(d, 'org');
+    if (!inScope(u, org)) fail('Outside your institution', 403);
+
+    const name = textval(d, 'name');
+    const exists = await db.collection('vendors').findOne({ name, org });
+    if (exists) fail('Vendor already exists');
+
+    const newId = await nextId(db, 'vendors');
+    await db.collection('vendors').insertOne({
+      id: newId,
+      name,
+      org,
+      gstin: textval(d, 'gstin', 30, false),
+      contact: textval(d, 'contact', 200, false),
+      bank_ref: '',
+      created: nowIso(),
     });
-    return NextResponse.json({ id });
+    await audit(db, u, 'create', 'vendor', newId);
+    return NextResponse.json({ id: newId });
   } catch (err) {
     return handleError(err);
   }

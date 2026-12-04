@@ -1,28 +1,34 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
-import { FILES_DIR, getDb } from '@/lib/db';
+import { getDb } from '@/lib/db';
 import { docAccess, fail, handleError, requireUser } from '@/lib/auth';
 
 export async function GET(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const { id: rawId } = await context.params;
     const id = Number(rawId);
-    const db = getDb();
-    const u = requireUser(req, db);
-    const doc = db.prepare('SELECT * FROM documents WHERE id=?').get(id) as Record<string, unknown> | undefined;
-    if (!doc || !docAccess(db, u, doc)) {
+    const db = await getDb();
+    const u = await requireUser(req, db);
+    const doc = (await db.collection('documents').findOne({ id }, { projection: { _id: 0 } })) as Record<
+      string,
+      unknown
+    > | null;
+    if (!doc || !(await docAccess(db, u, doc))) {
       fail('Document not found', 404);
     }
 
-    const filePath = path.join(FILES_DIR, String(doc.storage));
-    if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    const fileUrl = String(doc.storage || '');
+    if (!fileUrl.startsWith('http')) {
       fail('Document file unavailable', 404);
     }
 
-    const data = fs.readFileSync(filePath);
+    const remoteRes = await fetch(fileUrl);
+    if (!remoteRes.ok) {
+      fail('Document file unavailable', 404);
+    }
+    const buf = Buffer.from(await remoteRes.arrayBuffer());
     const filename = String(doc.filename).replace(/["\r\n]/g, '');
-    return new NextResponse(data, {
+
+    return new NextResponse(buf, {
       status: 200,
       headers: {
         'Content-Type': 'application/octet-stream',

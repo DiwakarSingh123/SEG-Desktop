@@ -1,25 +1,6 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { Db, MongoClient } from 'mongodb';
 import { DEFAULT_SLA } from './constants';
-
-function resolveDataDir(): string {
-  if (process.env.DATA_DIR) return process.env.DATA_DIR;
-  if (process.env.VERCEL) return path.join(os.tmpdir(), 'seg-onedesk-data');
-  const localDir = path.join(process.cwd(), 'data');
-  try {
-    fs.accessSync(process.cwd(), fs.constants.W_OK);
-    return localDir;
-  } catch {
-    return path.join(os.tmpdir(), 'seg-onedesk-data');
-  }
-}
-
-export const DATA_DIR = resolveDataDir();
-export const FILES_DIR = path.join(DATA_DIR, 'files');
-const DB_PATH = path.join(DATA_DIR, 'onedesk.sqlite3');
 
 export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -56,164 +37,64 @@ export function pwCheck(password: string, stored: string): boolean {
   }
 }
 
-let dbInstance: DatabaseSync | null = null;
+const globalForMongo = globalThis as unknown as {
+  mongoClient?: MongoClient;
+  mongoDbPromise?: Promise<Db>;
+};
 
-export function getDb(): DatabaseSync {
-  if (dbInstance) return dbInstance;
+async function connectAndSeed(): Promise<Db> {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    throw new Error('MONGODB_URI is not configured');
+  }
 
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(FILES_DIR, { recursive: true });
+  const client = globalForMongo.mongoClient ?? new MongoClient(uri);
+  if (!globalForMongo.mongoClient) {
+    await client.connect();
+    globalForMongo.mongoClient = client;
+  }
 
-  const db = new DatabaseSync(DB_PATH, { timeout: 15000 });
-  db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA foreign_keys=ON;
-    PRAGMA busy_timeout=15000;
-    CREATE TABLE IF NOT EXISTS users(
-      id INTEGER PRIMARY KEY,
-      username TEXT UNIQUE COLLATE NOCASE,
-      name TEXT,
-      role TEXT,
-      org TEXT,
-      dept TEXT,
-      hash TEXT,
-      active INTEGER DEFAULT 1,
-      permissions TEXT DEFAULT '{}',
-      created TEXT
-    );
-    CREATE TABLE IF NOT EXISTS sessions(
-      token TEXT PRIMARY KEY,
-      user_id INTEGER REFERENCES users(id),
-      expires REAL
-    );
-    CREATE TABLE IF NOT EXISTS login_attempts(
-      key TEXT PRIMARY KEY,
-      count INTEGER,
-      until REAL
-    );
-    CREATE TABLE IF NOT EXISTS settings(
-      key TEXT PRIMARY KEY,
-      value TEXT
-    );
-    CREATE TABLE IF NOT EXISTS vendors(
-      id INTEGER PRIMARY KEY,
-      name TEXT,
-      org TEXT,
-      gstin TEXT,
-      contact TEXT,
-      bank_ref TEXT,
-      created TEXT,
-      UNIQUE(name, org)
-    );
-    CREATE TABLE IF NOT EXISTS bills(
-      id INTEGER PRIMARY KEY,
-      org TEXT,
-      dept TEXT,
-      creator INTEGER REFERENCES users(id),
-      vendor INTEGER REFERENCES vendors(id),
-      invoice TEXT COLLATE NOCASE,
-      invoice_date TEXT,
-      received TEXT,
-      category TEXT,
-      title TEXT,
-      description TEXT,
-      gross INTEGER,
-      deductions INTEGER,
-      requested INTEGER,
-      approved INTEGER DEFAULT 0,
-      stage TEXT,
-      status TEXT,
-      owner INTEGER REFERENCES users(id),
-      bucket_since TEXT,
-      due TEXT,
-      created TEXT,
-      updated TEXT,
-      remarks TEXT DEFAULT '',
-      route TEXT,
-      route_index INTEGER DEFAULT 0,
-      UNIQUE(org, vendor, invoice)
-    );
-    CREATE TABLE IF NOT EXISTS payments(
-      id INTEGER PRIMARY KEY,
-      bill INTEGER REFERENCES bills(id),
-      amount INTEGER,
-      status TEXT,
-      owner INTEGER REFERENCES users(id),
-      creator INTEGER REFERENCES users(id),
-      bucket_since TEXT,
-      due TEXT,
-      created TEXT,
-      updated TEXT,
-      utr TEXT DEFAULT '',
-      remarks TEXT DEFAULT '',
-      paid_at TEXT DEFAULT '',
-      release_date TEXT DEFAULT ''
-    );
-    CREATE TABLE IF NOT EXISTS tasks(
-      id INTEGER PRIMARY KEY,
-      org TEXT,
-      dept TEXT,
-      creator INTEGER REFERENCES users(id),
-      owner INTEGER REFERENCES users(id),
-      assignee INTEGER REFERENCES users(id),
-      title TEXT,
-      description TEXT,
-      kind TEXT,
-      priority TEXT,
-      status TEXT,
-      progress INTEGER DEFAULT 0,
-      created TEXT,
-      bucket_since TEXT,
-      due TEXT,
-      original_due TEXT,
-      remarks TEXT DEFAULT '',
-      updated TEXT
-    );
-    CREATE TABLE IF NOT EXISTS documents(
-      id INTEGER PRIMARY KEY,
-      org TEXT,
-      dept TEXT,
-      owner INTEGER REFERENCES users(id),
-      uploader INTEGER REFERENCES users(id),
-      title TEXT,
-      category TEXT,
-      visibility TEXT,
-      filename TEXT,
-      storage TEXT,
-      size INTEGER,
-      mime TEXT,
-      created TEXT,
-      bill INTEGER REFERENCES bills(id),
-      task INTEGER REFERENCES tasks(id),
-      payment INTEGER REFERENCES payments(id)
-    );
-    CREATE TABLE IF NOT EXISTS audit(
-      id INTEGER PRIMARY KEY,
-      actor INTEGER REFERENCES users(id),
-      action TEXT,
-      kind TEXT,
-      ref TEXT,
-      detail TEXT,
-      created TEXT
-    );
-    CREATE INDEX IF NOT EXISTS bill_owner ON bills(owner, status);
-    CREATE INDEX IF NOT EXISTS pay_owner ON payments(owner, status);
-    CREATE INDEX IF NOT EXISTS task_owner ON tasks(owner, status);
-    CREATE INDEX IF NOT EXISTS audit_ref ON audit(kind, ref);
-  `);
+  const db = client.db(process.env.MONGODB_DB || 'seg_onedesk');
 
-  const userCountRow = db.prepare('SELECT count(*) as cnt FROM users').get() as { cnt: number };
-  if (!userCountRow.cnt) {
+  // Ensure indexes
+  await Promise.all([
+    db.collection('users').createIndex({ username: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } }),
+    db.collection('users').createIndex({ id: 1 }, { unique: true }),
+    db.collection('sessions').createIndex({ token: 1 }, { unique: true }),
+    db.collection('vendors').createIndex({ name: 1, org: 1 }, { unique: true }),
+    db.collection('vendors').createIndex({ id: 1 }, { unique: true }),
+    db.collection('bills').createIndex({ org: 1, vendor: 1, invoice: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } }),
+    db.collection('bills').createIndex({ id: 1 }, { unique: true }),
+    db.collection('payments').createIndex({ id: 1 }, { unique: true }),
+    db.collection('tasks').createIndex({ id: 1 }, { unique: true }),
+    db.collection('documents').createIndex({ id: 1 }, { unique: true }),
+    db.collection('audit').createIndex({ kind: 1, ref: 1 }),
+  ]);
+
+  // Seed admin user if empty
+  const userCount = await db.collection('users').countDocuments();
+  if (userCount === 0) {
     const adminPassword = process.env.ADMIN_PASSWORD || 'Admin@SEG1234';
     if (adminPassword.length < 12) {
       throw new Error('ADMIN_PASSWORD must be at least 12 characters');
     }
     const adminUsername = process.env.ADMIN_USERNAME || 'admin';
-    db.prepare(
-      'INSERT INTO users(username,name,role,org,dept,hash,created) VALUES(?,?,?,?,?,?,?)'
-    ).run(adminUsername, 'System Administrator', 'admin', 'GROUP', 'Administration', pwHash(adminPassword), nowIso());
+    const adminId = await nextId(db, 'users');
+    await db.collection('users').insertOne({
+      id: adminId,
+      username: adminUsername,
+      name: 'System Administrator',
+      role: 'admin',
+      org: 'GROUP',
+      dept: 'Administration',
+      hash: pwHash(adminPassword),
+      active: 1,
+      permissions: '{}',
+      created: nowIso(),
+    });
   }
 
+  // Seed demo role users + sample vendor if enabled
   if (process.env.SEED_DEMO_USERS !== '0') {
     const demoPass = pwHash(process.env.DEMO_PASSWORD || 'OneDesk@12345');
     const demoRoles: Array<[string, string, string, string, string]> = [
@@ -228,35 +109,66 @@ export function getDb(): DatabaseSync {
       ['purchase', 'Karan Purchase', 'purchase', 'SIU', 'IT'],
       ['auditor', 'Anil Auditor', 'auditor', 'SIU', 'IT'],
     ];
+
     for (const [uname, fullName, role, org, dept] of demoRoles) {
-      db.prepare(
-        'INSERT OR IGNORE INTO users(username,name,role,org,dept,hash,created) VALUES(?,?,?,?,?,?,?)'
-      ).run(uname, fullName, role, org, dept, demoPass, nowIso());
+      const exists = await db
+        .collection('users')
+        .findOne({ username: uname }, { collation: { locale: 'en', strength: 2 } });
+      if (!exists) {
+        const uid = await nextId(db, 'users');
+        await db.collection('users').insertOne({
+          id: uid,
+          username: uname,
+          name: fullName,
+          role,
+          org,
+          dept,
+          hash: demoPass,
+          active: 1,
+          permissions: '{}',
+          created: nowIso(),
+        });
+      }
     }
-    db.prepare(
-      'INSERT OR IGNORE INTO vendors(name,org,gstin,contact,bank_ref,created) VALUES(?,?,?,?,?,?)'
-    ).run('ABC Enterprises', 'SIU', '09AABCU9603R1ZM', '9876543210', '', nowIso());
+
+    const vendorExists = await db.collection('vendors').findOne({ name: 'ABC Enterprises', org: 'SIU' });
+    if (!vendorExists) {
+      const vid = await nextId(db, 'vendors');
+      await db.collection('vendors').insertOne({
+        id: vid,
+        name: 'ABC Enterprises',
+        org: 'SIU',
+        gstin: '09AABCU9603R1ZM',
+        contact: '9876543210',
+        bank_ref: '',
+        created: nowIso(),
+      });
+    }
   }
 
-  db.prepare('INSERT OR IGNORE INTO settings VALUES(?, ?)').run('sla', JSON.stringify(DEFAULT_SLA));
+  // Seed SLA settings
+  await db.collection('settings').updateOne(
+    { key: 'sla' },
+    { $setOnInsert: { key: 'sla', value: JSON.stringify(DEFAULT_SLA) } },
+    { upsert: true }
+  );
 
-  dbInstance = db;
   return db;
 }
 
-export function withTx<T>(fn: (db: DatabaseSync) => T): T {
-  const db = getDb();
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn(db);
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // ignore rollback failure
-    }
-    throw err;
+export async function getDb(): Promise<Db> {
+  if (!globalForMongo.mongoDbPromise) {
+    globalForMongo.mongoDbPromise = connectAndSeed().catch((err) => {
+      globalForMongo.mongoDbPromise = undefined;
+      throw err;
+    });
   }
+  return globalForMongo.mongoDbPromise;
+}
+
+export async function nextId(db: Db, name: string): Promise<number> {
+  const res = await db
+    .collection<{ _id: string; seq: number }>('counters')
+    .findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
+  return res!.seq;
 }

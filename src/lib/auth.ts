@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { DatabaseSync } from 'node:sqlite';
+import { Db } from 'mongodb';
 import { GLOBAL_ROLES, ROLE_PERMS } from './constants';
-import { getDb, nowIso } from './db';
+import { getDb, nextId, nowIso } from './db';
 
 export class ApiError extends Error {
   status: number;
@@ -37,15 +37,21 @@ export interface UserRow {
   created: string;
 }
 
-export function requireUser(req: NextRequest, db: DatabaseSync = getDb()): UserRow {
+export async function requireUser(req: NextRequest, dbArg?: Db): Promise<UserRow> {
+  const db = dbArg ?? (await getDb());
   const token = req.cookies.get('seg_session')?.value || '';
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const nowSec = Date.now() / 1000;
-  const user = db
-    .prepare(
-      'SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>? AND u.active=1'
-    )
-    .get(tokenHash, nowSec) as UserRow | undefined;
+  const session = await db.collection('sessions').findOne({
+    token: tokenHash,
+    expires: { $gt: nowSec },
+  });
+  if (!session) fail('Please sign in', 401);
+
+  const user = (await db.collection('users').findOne({
+    id: session.user_id,
+    active: 1,
+  })) as unknown as UserRow | null;
   if (!user) fail('Please sign in', 401);
   return user;
 }
@@ -96,8 +102,11 @@ export function canBill(u: UserRow, b: Record<string, unknown>): boolean {
   );
 }
 
-export function getBill(db: DatabaseSync, u: UserRow, id: number): Record<string, unknown> {
-  const b = db.prepare('SELECT * FROM bills WHERE id=?').get(id) as Record<string, unknown> | undefined;
+export async function getBill(db: Db, u: UserRow, id: number): Promise<Record<string, unknown>> {
+  const b = (await db.collection('bills').findOne({ id }, { projection: { _id: 0 } })) as Record<
+    string,
+    unknown
+  > | null;
   if (!b || !canBill(u, b)) fail('Bill not found', 404);
   return b;
 }
@@ -111,8 +120,11 @@ export function canTask(u: UserRow, t: Record<string, unknown>): boolean {
   );
 }
 
-export function getTask(db: DatabaseSync, u: UserRow, id: number): Record<string, unknown> {
-  const t = db.prepare('SELECT * FROM tasks WHERE id=?').get(id) as Record<string, unknown> | undefined;
+export async function getTask(db: Db, u: UserRow, id: number): Promise<Record<string, unknown>> {
+  const t = (await db.collection('tasks').findOne({ id }, { projection: { _id: 0 } })) as Record<
+    string,
+    unknown
+  > | null;
   if (!t || !canTask(u, t)) fail('Assignment not found', 404);
   return t;
 }
@@ -124,31 +136,44 @@ export function canPay(u: UserRow, b: Record<string, unknown>, p: Record<string,
   );
 }
 
-export function getPay(
-  db: DatabaseSync,
+export async function getPay(
+  db: Db,
   u: UserRow,
   id: number
-): { payment: Record<string, unknown>; bill: Record<string, unknown> } {
-  const p = db.prepare('SELECT * FROM payments WHERE id=?').get(id) as Record<string, unknown> | undefined;
+): Promise<{ payment: Record<string, unknown>; bill: Record<string, unknown> }> {
+  const p = (await db.collection('payments').findOne({ id }, { projection: { _id: 0 } })) as Record<
+    string,
+    unknown
+  > | null;
   if (!p) fail('Payment not found', 404);
-  const b = db.prepare('SELECT * FROM bills WHERE id=?').get(Number(p.bill)) as Record<string, unknown> | undefined;
+  const b = (await db
+    .collection('bills')
+    .findOne({ id: Number(p.bill) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
   if (!b || !canPay(u, b, p)) fail('Payment not found', 404);
   return { payment: p, bill: b };
 }
 
-export function docAccess(db: DatabaseSync, u: UserRow, x: Record<string, unknown>): boolean {
+export async function docAccess(db: Db, u: UserRow, x: Record<string, unknown>): Promise<boolean> {
   if (x.bill) {
-    const b = db.prepare('SELECT * FROM bills WHERE id=?').get(Number(x.bill)) as Record<string, unknown> | undefined;
+    const b = (await db
+      .collection('bills')
+      .findOne({ id: Number(x.bill) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
     return Boolean(b && canBill(u, b));
   }
   if (x.task) {
-    const t = db.prepare('SELECT * FROM tasks WHERE id=?').get(Number(x.task)) as Record<string, unknown> | undefined;
+    const t = (await db
+      .collection('tasks')
+      .findOne({ id: Number(x.task) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
     return Boolean(t && canTask(u, t));
   }
   if (x.payment) {
-    const p = db.prepare('SELECT * FROM payments WHERE id=?').get(Number(x.payment)) as Record<string, unknown> | undefined;
+    const p = (await db
+      .collection('payments')
+      .findOne({ id: Number(x.payment) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
     if (!p) return false;
-    const b = db.prepare('SELECT * FROM bills WHERE id=?').get(Number(p.bill)) as Record<string, unknown> | undefined;
+    const b = (await db
+      .collection('bills')
+      .findOne({ id: Number(p.bill) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
     return Boolean(b && canPay(u, b, p));
   }
   return (
@@ -162,40 +187,49 @@ export function docAccess(db: DatabaseSync, u: UserRow, x: Record<string, unknow
   );
 }
 
-export function requireStaff(db: DatabaseSync, id: unknown, org?: string | null, role?: string | null): UserRow {
+export async function requireStaff(
+  db: Db,
+  id: unknown,
+  org?: string | null,
+  role?: string | null
+): Promise<UserRow> {
   const numId = Number(id);
   if (!Number.isInteger(numId) || numId <= 0) {
     fail('Select an active eligible ' + (role || 'employee'));
   }
-  const x = db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(numId) as UserRow | undefined;
+  const x = (await db
+    .collection('users')
+    .findOne({ id: numId, active: 1 }, { projection: { _id: 0 } })) as unknown as UserRow | null;
   if (!x || (role && x.role !== role) || (org && x.org !== org && !GLOBAL_ROLES.has(x.role))) {
     fail('Select an active eligible ' + (role || 'employee'));
   }
   return x;
 }
 
-export function getSla(db: DatabaseSync, key: string): number {
-  const row = db.prepare('SELECT value FROM settings WHERE key=?').get('sla') as { value: string } | undefined;
-  const sla = row ? (JSON.parse(row.value) as Record<string, number>) : {};
+export async function getSla(db: Db, key: string): Promise<number> {
+  const row = (await db.collection('settings').findOne({ key: 'sla' })) as { value?: string } | null;
+  const sla = row?.value ? (JSON.parse(row.value) as Record<string, number>) : {};
   return Number(sla[key] ?? 2);
 }
 
-export function audit(
-  db: DatabaseSync,
+export async function audit(
+  db: Db,
   u: UserRow,
   action: string,
   kind: string,
   ref: number | string,
   detail = ''
 ) {
-  db.prepare('INSERT INTO audit(actor,action,kind,ref,detail,created) VALUES(?,?,?,?,?,?)').run(
-    u.id,
+  const id = await nextId(db, 'audit');
+  await db.collection('audit').insertOne({
+    id,
+    actor: u.id,
     action,
     kind,
-    String(ref),
-    String(detail).slice(0, 3000),
-    nowIso()
-  );
+    ref: String(ref),
+    detail: String(detail).slice(0, 3000),
+    created: nowIso(),
+  });
 }
 
 export function textval(d: Record<string, unknown>, k: string, maxlen = 500, required = true): string {
@@ -230,7 +264,9 @@ export function calcOverdue(s: unknown): number {
   return Math.max(0, Math.floor((Date.now() - target) / 86400000) + 1);
 }
 
-export function enrich<T extends Record<string, unknown>>(x: T): T & { age: number; bucket_age: number; overdue: number } {
+export function enrich<T extends Record<string, unknown>>(
+  x: T
+): T & { age: number; bucket_age: number; overdue: number } {
   const closedStatuses = new Set(['paid', 'cancelled', 'rejected', 'approved', 'closed']);
   const status = String(x.status ?? '');
   return {

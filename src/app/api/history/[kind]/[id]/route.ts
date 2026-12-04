@@ -9,26 +9,37 @@ export async function GET(
   try {
     const { kind, id: rawId } = await context.params;
     const id = Number(rawId);
-    const db = getDb();
-    const u = requireUser(req, db);
+    const db = await getDb();
+    const u = await requireUser(req, db);
 
     if (kind === 'bill') {
-      getBill(db, u, id);
+      await getBill(db, u, id);
     } else if (kind === 'payment') {
-      getPay(db, u, id);
+      await getPay(db, u, id);
     } else if (kind === 'task') {
-      getTask(db, u, id);
+      await getTask(db, u, id);
     } else if (kind === 'document') {
-      const doc = db.prepare('SELECT * FROM documents WHERE id=?').get(id) as Record<string, unknown> | undefined;
-      if (!doc || !docAccess(db, u, doc)) fail('Not found', 404);
+      const doc = (await db.collection('documents').findOne({ id }, { projection: { _id: 0 } })) as Record<
+        string,
+        unknown
+      > | null;
+      if (!doc || !(await docAccess(db, u, doc))) fail('Not found', 404);
     } else {
       fail('Unknown record', 404);
     }
 
-    const rows = db
-      .prepare('SELECT a.*,u.name actor_name FROM audit a JOIN users u ON a.actor=u.id WHERE kind=? AND ref=? ORDER BY a.id')
-      .all(kind, String(id));
-    return NextResponse.json(rows);
+    const [events, users] = await Promise.all([
+      db.collection('audit').find({ kind, ref: String(id) }, { projection: { _id: 0 } }).sort({ id: 1 }).toArray(),
+      db.collection('users').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+    ]);
+    const userMap = new Map(users.map((usr) => [Number(usr.id), String(usr.name)]));
+
+    return NextResponse.json(
+      events.map((a) => ({
+        ...a,
+        actor_name: userMap.get(Number(a.actor)) || '—',
+      }))
+    );
   } catch (err) {
     return handleError(err);
   }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { REQUIRED_DOCS } from '@/lib/constants';
-import { deadlineIso, getDb, nowIso, withTx } from '@/lib/db';
+import { deadlineIso, getDb, nextId, nowIso } from '@/lib/db';
 import {
   audit,
   canBill,
@@ -18,22 +18,45 @@ import {
 
 export async function GET(req: NextRequest) {
   try {
-    const db = getDb();
-    const u = requireUser(req, db);
-    const rows = db
-      .prepare(
-        `SELECT b.*,v.name vendor_name,o.name owner_name,u.name creator_name,
-        COALESCE((SELECT SUM(amount) FROM payments WHERE bill=b.id AND status='paid'),0) paid,
-        COALESCE((SELECT SUM(amount) FROM payments WHERE bill=b.id AND status IN ('requested','authorised','hold')),0) reserved
-        FROM bills b
-        JOIN vendors v ON v.id=b.vendor
-        JOIN users o ON o.id=b.owner
-        JOIN users u ON u.id=b.creator
-        ORDER BY b.id DESC`
-      )
-      .all() as Array<Record<string, unknown>>;
+    const db = await getDb();
+    const u = await requireUser(req, db);
 
-    return NextResponse.json(rows.filter((b) => canBill(u, b)).map((b) => enrich(b)));
+    const [bills, vendors, users, payments] = await Promise.all([
+      db.collection('bills').find({}, { projection: { _id: 0 } }).sort({ id: -1 }).toArray(),
+      db.collection('vendors').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+      db.collection('users').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+      db.collection('payments').find({}, { projection: { _id: 0, bill: 1, amount: 1, status: 1 } }).toArray(),
+    ]);
+
+    const vendorMap = new Map(vendors.map((v) => [Number(v.id), String(v.name)]));
+    const userMap = new Map(users.map((usr) => [Number(usr.id), String(usr.name)]));
+
+    const paidMap = new Map<number, number>();
+    const reservedMap = new Map<number, number>();
+    for (const p of payments) {
+      const bid = Number(p.bill);
+      const amt = Number(p.amount || 0);
+      if (p.status === 'paid') {
+        paidMap.set(bid, (paidMap.get(bid) ?? 0) + amt);
+      } else if (['requested', 'authorised', 'hold'].includes(String(p.status))) {
+        reservedMap.set(bid, (reservedMap.get(bid) ?? 0) + amt);
+      }
+    }
+
+    const result = bills
+      .filter((b) => canBill(u, b))
+      .map((b) =>
+        enrich({
+          ...b,
+          vendor_name: vendorMap.get(Number(b.vendor)) || '—',
+          owner_name: userMap.get(Number(b.owner)) || '—',
+          creator_name: userMap.get(Number(b.creator)) || '—',
+          paid: paidMap.get(Number(b.id)) ?? 0,
+          reserved: reservedMap.get(Number(b.id)) ?? 0,
+        })
+      );
+
+    return NextResponse.json(result);
   } catch (err) {
     return handleError(err);
   }
@@ -42,92 +65,90 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const d = (await req.json()) as Record<string, unknown>;
-    const id = withTx((db) => {
-      const u = requireUser(req, db);
-      need(u, 'bill_create');
-      const org = textval(d, 'org');
-      const dept = textval(d, 'dept');
-      const cat = textval(d, 'category');
-      if (!inScope(u, org, dept) || !(cat in REQUIRED_DOCS)) {
-        fail('Invalid institution, department or category');
-      }
-      const vendorId = Number(d.vendor);
-      const v = db.prepare('SELECT * FROM vendors WHERE id=? AND org=?').get(vendorId, org) as
-        | { id: number }
-        | undefined;
-      if (!v) fail('Select a vendor from this institution');
+    const db = await getDb();
+    const u = await requireUser(req, db);
+    need(u, 'bill_create');
 
-      const gross = parseMoney(d.gross);
-      const ded = parseMoney(d.deductions ?? 0);
-      const requested = parseMoney(d.requested ?? 0);
-      if (gross <= 0 || ded >= gross || requested > gross - ded) {
-        fail('Invalid gross, deductions or recommended payment');
-      }
+    const org = textval(d, 'org');
+    const dept = textval(d, 'dept');
+    const cat = textval(d, 'category');
+    if (!inScope(u, org, dept) || !(cat in REQUIRED_DOCS)) {
+      fail('Invalid institution, department or category');
+    }
 
-      const route = (d.route ?? {}) as Record<string, unknown>;
-      const roles = [
-        'hod',
-        ...(cat === 'purchase' ? ['gate', 'store'] : []),
-        'accounts',
-        ...(route.ceo ? ['ceo'] : []),
-        'chairman',
-      ];
-      const routing: Array<{ role: string; id: number }> = [];
-      for (const r of roles) {
-        const x = requireStaff(db, route[r], org, r);
-        if (r === 'hod' && x.dept !== dept) {
-          fail('HOD must belong to the department');
-        }
-        if (x.id === u.id || routing.some((i) => i.id === x.id)) {
-          fail('Use independent reviewers; submitter cannot approve own bill');
-        }
-        routing.push({ role: r, id: x.id });
-      }
+    const vendorId = Number(d.vendor);
+    const v = await db.collection('vendors').findOne({ id: vendorId, org });
+    if (!v) fail('Select a vendor from this institution');
 
-      const invoiceDate = textval(d, 'invoice_date', 10);
-      const received = textval(d, 'received', 10);
-      if (!isValidYmd(invoiceDate)) fail('Invalid invoice_date');
-      if (!isValidYmd(received)) fail('Invalid received');
+    const gross = parseMoney(d.gross);
+    const ded = parseMoney(d.deductions ?? 0);
+    const requested = parseMoney(d.requested ?? 0);
+    if (gross <= 0 || ded >= gross || requested > gross - ded) {
+      fail('Invalid gross, deductions or recommended payment');
+    }
 
-      const ts = nowIso();
-      try {
-        const res = db
-          .prepare(
-            `INSERT INTO bills(org,dept,creator,vendor,invoice,invoice_date,received,category,title,description,gross,deductions,requested,stage,status,owner,bucket_since,due,created,updated,route)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-          )
-          .run(
-            org,
-            dept,
-            u.id,
-            v.id,
-            textval(d, 'invoice', 100),
-            invoiceDate,
-            received,
-            cat,
-            textval(d, 'title'),
-            textval(d, 'description', 4000),
-            gross,
-            ded,
-            requested,
-            'submission',
-            'draft',
-            u.id,
-            ts,
-            deadlineIso(2),
-            ts,
-            ts,
-            JSON.stringify(routing)
-          );
-        const newId = Number(res.lastInsertRowid);
-        audit(db, u, 'draft_created', 'bill', newId);
-        return newId;
-      } catch (err: unknown) {
-        if (String(err).includes('UNIQUE')) fail('Duplicate vendor invoice in this institution');
-        throw err;
+    const route = (d.route ?? {}) as Record<string, unknown>;
+    const roles = [
+      'hod',
+      ...(cat === 'purchase' ? ['gate', 'store'] : []),
+      'accounts',
+      ...(route.ceo ? ['ceo'] : []),
+      'chairman',
+    ];
+    const routing: Array<{ role: string; id: number }> = [];
+    for (const r of roles) {
+      const x = await requireStaff(db, route[r], org, r);
+      if (r === 'hod' && x.dept !== dept) {
+        fail('HOD must belong to the department');
       }
+      if (x.id === u.id || routing.some((i) => i.id === x.id)) {
+        fail('Use independent reviewers; submitter cannot approve own bill');
+      }
+      routing.push({ role: r, id: x.id });
+    }
+
+    const invoiceDate = textval(d, 'invoice_date', 10);
+    const received = textval(d, 'received', 10);
+    if (!isValidYmd(invoiceDate)) fail('Invalid invoice_date');
+    if (!isValidYmd(received)) fail('Invalid received');
+
+    const invoice = textval(d, 'invoice', 100);
+    const dup = await db
+      .collection('bills')
+      .findOne({ org, vendor: Number(v.id), invoice }, { collation: { locale: 'en', strength: 2 } });
+    if (dup) fail('Duplicate vendor invoice in this institution');
+
+    const ts = nowIso();
+    const newId = await nextId(db, 'bills');
+    await db.collection('bills').insertOne({
+      id: newId,
+      org,
+      dept,
+      creator: u.id,
+      vendor: Number(v.id),
+      invoice,
+      invoice_date: invoiceDate,
+      received,
+      category: cat,
+      title: textval(d, 'title'),
+      description: textval(d, 'description', 4000),
+      gross,
+      deductions: ded,
+      requested,
+      approved: 0,
+      stage: 'submission',
+      status: 'draft',
+      owner: u.id,
+      bucket_since: ts,
+      due: deadlineIso(2),
+      created: ts,
+      updated: ts,
+      remarks: '',
+      route: JSON.stringify(routing),
+      route_index: 0,
     });
-    return NextResponse.json({ id });
+    await audit(db, u, 'draft_created', 'bill', newId);
+    return NextResponse.json({ id: newId });
   } catch (err) {
     return handleError(err);
   }
