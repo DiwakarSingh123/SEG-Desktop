@@ -214,6 +214,30 @@ export function getDb(): DatabaseSync {
     ).run(adminUsername, 'System Administrator', 'admin', 'GROUP', 'Administration', pwHash(adminPassword), nowIso());
   }
 
+  if (process.env.SEED_DEMO_USERS !== '0') {
+    const demoPass = pwHash(process.env.DEMO_PASSWORD || 'OneDesk@12345');
+    const demoRoles: Array<[string, string, string, string, string]> = [
+      ['employee', 'Rahul Employee', 'employee', 'SIU', 'IT'],
+      ['hod', 'Amit HOD', 'hod', 'SIU', 'IT'],
+      ['gate', 'Ramesh Gate', 'gate', 'SIU', 'IT'],
+      ['store', 'Suresh Store', 'store', 'SIU', 'IT'],
+      ['accounts', 'Priya Accounts', 'accounts', 'SIU', 'IT'],
+      ['ceo', 'Vikram CEO', 'ceo', 'GROUP', 'Management'],
+      ['chairman', 'Dr. Chairman', 'chairman', 'GROUP', 'Management'],
+      ['finance', 'Neha Finance', 'finance', 'SIU', 'IT'],
+      ['purchase', 'Karan Purchase', 'purchase', 'SIU', 'IT'],
+      ['auditor', 'Anil Auditor', 'auditor', 'SIU', 'IT'],
+    ];
+    for (const [uname, fullName, role, org, dept] of demoRoles) {
+      db.prepare(
+        'INSERT OR IGNORE INTO users(username,name,role,org,dept,hash,created) VALUES(?,?,?,?,?,?,?)'
+      ).run(uname, fullName, role, org, dept, demoPass, nowIso());
+    }
+    db.prepare(
+      'INSERT OR IGNORE INTO vendors(name,org,gstin,contact,bank_ref,created) VALUES(?,?,?,?,?,?)'
+    ).run('ABC Enterprises', 'SIU', '09AABCU9603R1ZM', '9876543210', '', nowIso());
+  }
+
   db.prepare('INSERT OR IGNORE INTO settings VALUES(?, ?)').run('sla', JSON.stringify(DEFAULT_SLA));
 
   dbInstance = db;
