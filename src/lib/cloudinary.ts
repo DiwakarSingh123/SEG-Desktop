@@ -56,3 +56,12 @@ export async function deleteFromCloudinary(publicId: string): Promise<void> {
     // ignore cleanup failure
   }
 }
+
+export function getSignedDownloadUrl(publicId: string): string {
+  ensureCloudinary();
+  return cloudinary.utils.private_download_url(publicId, '', {
+    resource_type: 'raw',
+    type: 'upload',
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  });
+}

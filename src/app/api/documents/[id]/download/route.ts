@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getSignedDownloadUrl } from '@/lib/cloudinary';
 import { getDb } from '@/lib/db';
 import { docAccess, fail, handleError, requireUser } from '@/lib/auth';
 
@@ -21,7 +22,11 @@ export async function GET(req: NextRequest, context: { params: Promise<{ id: str
       fail('Document file unavailable', 404);
     }
 
-    const remoteRes = await fetch(fileUrl);
+    let remoteRes = await fetch(fileUrl);
+    if (!remoteRes.ok && doc.public_id) {
+      const signedUrl = getSignedDownloadUrl(String(doc.public_id));
+      remoteRes = await fetch(signedUrl);
+    }
     if (!remoteRes.ok) {
       fail('Document file unavailable', 404);
     }
