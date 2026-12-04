@@ -7,7 +7,7 @@ import { audit, fail, handleError, safeUser, UserRow } from '@/lib/auth';
 export async function POST(req: NextRequest) {
   try {
     const d = (await req.json()) as Record<string, unknown>;
-    const username = String(d.username ?? '').slice(0, 100);
+    const username = String(d.username ?? '').trim().slice(0, 100);
     const password = String(d.password ?? '').slice(0, 500);
     const key = crypto.createHash('sha256').update(username.toLowerCase()).digest('hex');
 
