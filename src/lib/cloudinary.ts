@@ -30,7 +30,15 @@ export async function uploadToCloudinary(
         resource_type: 'raw',
       },
       (err, res) => {
-        if (err || !res) return reject(err || new Error('Cloudinary upload failed'));
+        if (err || !res) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : typeof err === 'object' && err !== null && 'message' in err
+                ? String((err as { message: unknown }).message)
+                : 'Cloudinary upload failed';
+          return reject(new Error(msg));
+        }
         resolve({ secure_url: res.secure_url, public_id: res.public_id });
       }
     );
