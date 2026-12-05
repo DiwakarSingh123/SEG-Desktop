@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { REQUIRED_DOCS } from '@/lib/constants';
+import { INSTITUTION_CODES, REQUIRED_DOCS } from '@/lib/constants';
 import { deadlineIso, getDb, nextId, nowIso } from '@/lib/db';
 import {
   audit,
@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     const org = textval(d, 'org');
     const dept = textval(d, 'dept');
     const cat = textval(d, 'category');
-    if (!inScope(u, org, dept) || !(cat in REQUIRED_DOCS)) {
+    if (!INSTITUTION_CODES.has(org) || !(cat in REQUIRED_DOCS)) {
       fail('Invalid institution, department or category');
     }
 
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
     }
 
     const route = (d.route ?? {}) as Record<string, unknown>;
-    const roles = ['hod', 'ceo', 'accounts', 'chairman'];
+    const roles = ['ceo', 'chairman'];
     const routing: Array<{ role: string; id: number }> = [];
     for (const r of roles) {
       const x = await requireStaff(db, route[r], org, r);
@@ -135,6 +135,10 @@ export async function POST(req: NextRequest) {
       created: ts,
       updated: ts,
       remarks: '',
+      vendor_account_name: textval(d, 'vendor_account_name', 200, false),
+      vendor_bank_account: textval(d, 'vendor_bank_account', 30, false),
+      vendor_ifsc: textval(d, 'vendor_ifsc', 15, false),
+      vendor_upi: textval(d, 'vendor_upi', 100, false),
       route: JSON.stringify(routing),
       route_index: 0,
     });

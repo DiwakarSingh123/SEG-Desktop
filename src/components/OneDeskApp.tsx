@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INSTITUTIONS } from '@/lib/constants';
@@ -18,8 +18,13 @@ interface Vendor {
   id: number;
   name: string;
   org: string;
+  address?: string;
   gstin: string;
   contact: string;
+  account_name?: string;
+  bank_account: string;
+  ifsc: string;
+  upi: string;
 }
 
 interface Bill {
@@ -47,6 +52,10 @@ interface Bill {
   updated: string;
   remarks: string;
   vendor_name: string;
+  vendor_account_name?: string;
+  vendor_bank_account?: string;
+  vendor_ifsc?: string;
+  vendor_upi?: string;
   owner_name: string;
   creator_name: string;
   paid: number;
@@ -153,27 +162,20 @@ type BucketItem =
   | (Task & { kind: 'task' });
 
 const PAGES = [
-  ['home', 'Overview', '⌂'],
-  ['bucket', 'My Bucket', '▣'],
-  ['bills', 'Bills', '▤'],
-  ['payments', 'Payments', '₹'],
-  ['drive', 'Official Drive', '▰'],
-  ['tasks', 'Assignments', '✓'],
-  ['vendors', 'Vendors', '◈'],
-  ['reports', 'MIS & Ageing', '▥'],
-  ['admin', 'Users & SLA', '⚙'],
-  ['audit', 'Audit history', '◷'],
+  ['home', 'Overview', '🏠'],
+  ['bucket', 'My Bucket', '📥'],
+  ['bills', 'Bills', '🧾'],
+  ['payments', 'Payments', '💳'],
+  ['drive', 'Official Drive', '📁'],
+  ['tasks', 'Assignments', '✅'],
+  ['vendors', 'Vendors', '🏢'],
+  ['reports', 'MIS & Ageing', '📊'],
+  ['admin', 'Users & SLA', '⚙️'],
+  ['audit', 'Audit history', '🕒'],
 ] as const;
 
 const PERM_DEFAULTS: Record<string, string[]> = {
-  finance: ['bill_view', 'payment_view', 'report_view', 'vendor_manage', 'task_view', 'drive_view'],
-  accounts: ['bill_create', 'bill_view', 'payment_view', 'report_view', 'vendor_manage', 'task_view', 'drive_upload', 'drive_view'],
-  hod: ['bill_create', 'bill_view', 'task_create', 'task_view', 'drive_upload', 'drive_view', 'report_view'],
-  purchase: ['bill_create', 'bill_view', 'task_view', 'drive_upload', 'drive_view', 'vendor_manage'],
-  store: ['bill_view', 'task_view', 'drive_upload', 'drive_view'],
-  gate: ['bill_view', 'task_view', 'drive_upload', 'drive_view'],
-  employee: ['bill_create', 'task_view', 'drive_upload', 'drive_view'],
-  auditor: ['bill_view', 'payment_view', 'task_view', 'drive_view', 'report_view'],
+  employee: ['bill_create', 'bill_view', 'task_view', 'drive_upload', 'drive_view'],
 };
 
 const money = (x: number | string | null | undefined) =>
@@ -270,7 +272,11 @@ export default function OneDeskApp() {
   });
   const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
 
-  const [page, setPage] = useState('home');
+  const [page, setPage] = useState<string>('home');
+  const [newBillOrg, setNewBillOrg] = useState<string>('');
+  const [payNowBillId, setPayNowBillId] = useState<number | null>(null);
+  const [payMethod, setPayMethod] = useState<'qr' | 'upi' | 'bank'>('qr');
+  const [newBillBank, setNewBillBank] = useState({ account_name: '', bank_account: '', ifsc: '', upi: '' });
   const [query, setQuery] = useState('');
   const [orgFilter, setOrgFilter] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
@@ -335,31 +341,51 @@ export default function OneDeskApp() {
     [staff, vendors]
   );
 
+  const applyBootstrap = useCallback(
+    (data: {
+      user?: User;
+      staff: User[];
+      vendors: Vendor[];
+      bills: Bill[];
+      payments: Payment[];
+      tasks: Task[];
+      documents: Doc[];
+      settings: SettingsData;
+    }) => {
+      if (data.user) setMe(data.user);
+      setStaff(data.staff);
+      setVendors(data.vendors);
+      setBills(data.bills);
+      setPayments(data.payments);
+      setTasks(data.tasks);
+      setDocs(data.documents);
+      setSettings(data.settings);
+    },
+    []
+  );
+
   const refresh = useCallback(
     async (targetPage = page, userOverride?: User) => {
       const activeUser = userOverride || me;
-      const [st, vn, bl, py, tk, dc, sg] = await Promise.all([
-        api<User[]>('staff'),
-        api<Vendor[]>('vendors'),
-        api<Bill[]>('bills'),
-        api<Payment[]>('payments'),
-        api<Task[]>('tasks'),
-        api<Doc[]>('documents'),
-        api<SettingsData>('settings'),
+      const needAudit =
+        targetPage === 'audit' && activeUser && ['admin', 'chairman', 'ceo'].includes(activeUser.role);
+      const [boot, ad] = await Promise.all([
+        api<{
+          user: User;
+          staff: User[];
+          vendors: Vendor[];
+          bills: Bill[];
+          payments: Payment[];
+          tasks: Task[];
+          documents: Doc[];
+          settings: SettingsData;
+        }>('bootstrap'),
+        needAudit ? api<AuditRow[]>('audit') : Promise.resolve(null),
       ]);
-      setStaff(st);
-      setVendors(vn);
-      setBills(bl);
-      setPayments(py);
-      setTasks(tk);
-      setDocs(dc);
-      setSettings(sg);
-      if (targetPage === 'audit' && activeUser && ['admin', 'chairman', 'ceo'].includes(activeUser.role)) {
-        const ad = await api<AuditRow[]>('audit');
-        setAuditRows(ad);
-      }
+      applyBootstrap(boot);
+      if (ad) setAuditRows(ad);
     },
-    [me, page]
+    [me, page, applyBootstrap]
   );
 
   const refreshBills = useCallback(async () => {
@@ -386,9 +412,25 @@ export default function OneDeskApp() {
   useEffect(() => {
     (async () => {
       try {
-        const u = await api<User>('me');
-        setMe(u);
-        await refresh('home', u);
+        const boot = await api<{
+          user: User;
+          staff: User[];
+          vendors: Vendor[];
+          bills: Bill[];
+          payments: Payment[];
+          tasks: Task[];
+          documents: Doc[];
+          settings: SettingsData;
+        }>('bootstrap');
+        applyBootstrap(boot);
+        const sp = new URLSearchParams(window.location.search);
+        if (sp.get('page') === 'payments') {
+          setPage('payments');
+          const eb = sp.get('easebuzz');
+          if (eb === 'success') toast('Payment completed via Easebuzz');
+          else if (eb === 'failed') toast(sp.get('reason') || 'Easebuzz payment failed');
+          window.history.replaceState({}, '', '/');
+        }
       } catch {
         setMe(null);
       } finally {
@@ -798,7 +840,7 @@ export default function OneDeskApp() {
             </p>
           </div>
           <section className="panel">
-            <h2>Authorised releases · {today()}</h2>
+            <h2>Authorised releases — {today()}</h2>
             <div className="scroll">
               <table>
                 <thead>
@@ -933,7 +975,7 @@ export default function OneDeskApp() {
           <h2>Bill register</h2>
           <div className="actions noprint">
             {can('bill_create') && (
-              <button type="button" className="btn primary" onClick={() => setModal({ type: 'newbill' })}>
+              <button type="button" className="btn primary" onClick={() => setPage('newbill')}>
                 + New bill
               </button>
             )}
@@ -1004,10 +1046,137 @@ export default function OneDeskApp() {
 
     if (page === 'payments') {
       const elig = filteredBills.filter((x) => x.status === 'approved');
+      const payBill = payNowBillId ? bills.find((b) => b.id === payNowBillId) : null;
+      const payVendor = payBill ? vendors.find((v) => v.id === payBill.vendor) : null;
+      const payQrDoc = payBill ? docs.find((dc) => dc.bill === payBill.id && dc.category === 'vendor_qr') : null;
+      const payAvail = payBill ? Math.max(0, payBill.approved - payBill.paid - payBill.reserved) : 0;
       return (
         <>
+          {payBill && payAvail > 0 && hasRole('chairman') && (
+            <section className="panel" style={{ borderLeft: '4px solid var(--accent, #2563eb)' }}>
+              <div className="modalhead">
+                <h2>Pay now — BILL-{payBill.id} ({payBill.vendor_name})</h2>
+                <button type="button" className="btn" onClick={() => setPayNowBillId(null)}>Close</button>
+              </div>
+              <p className="muted">
+                Approved: {money(payBill.approved)} · Available to pay: {money(payAvail)}
+              </p>
+              <div className="actions" style={{ justifyContent: 'flex-start', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className={`btn ${payMethod === 'qr' ? 'primary' : ''}`}
+                  onClick={() => setPayMethod('qr')}
+                >
+                  QR Code
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${payMethod === 'upi' ? 'primary' : ''}`}
+                  onClick={() => setPayMethod('upi')}
+                >
+                  UPI ID
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${payMethod === 'bank' ? 'primary' : ''}`}
+                  onClick={() => setPayMethod('bank')}
+                >
+                  Bank Transfer
+                </button>
+              </div>
+
+              {payMethod === 'qr' && (
+                <div style={{ marginBottom: 12 }}>
+                  {payQrDoc ? (
+                    <div>
+                      <p className="muted">Scan vendor payment QR code:</p>
+                      <img
+                        src={`/api/documents/${payQrDoc.id}/download`}
+                        alt="Vendor QR Code"
+                        style={{ maxWidth: 240, maxHeight: 240, border: '1px solid #ddd', borderRadius: 8 }}
+                      />
+                    </div>
+                  ) : (
+                    <p className="muted">No QR code image was attached to this bill.</p>
+                  )}
+                  {(payBill.vendor_upi || payVendor?.upi) && (
+                    <p><strong>UPI ID:</strong> {payBill.vendor_upi || payVendor?.upi}</p>
+                  )}
+                </div>
+              )}
+
+              {payMethod === 'upi' && (
+                <div style={{ marginBottom: 12 }}>
+                  <p>
+                    <strong>Vendor UPI ID:</strong>{' '}
+                    {payBill.vendor_upi || payVendor?.upi || 'Not provided on bill/vendor'}
+                  </p>
+                </div>
+              )}
+
+              {payMethod === 'bank' && (
+                <div style={{ marginBottom: 12 }}>
+                  <p><strong>Account / Bank Name:</strong> {payBill.vendor_account_name || payVendor?.account_name || '—'}</p>
+                  <p><strong>Account Number:</strong> {payBill.vendor_bank_account || payVendor?.bank_account || '—'}</p>
+                  <p><strong>IFSC Code:</strong> {payBill.vendor_ifsc || payVendor?.ifsc || '—'}</p>
+                </div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSubmitting(true);
+                  setFormError('');
+                  const fd = new FormData(e.currentTarget);
+                  const d = Object.fromEntries(fd.entries());
+                  try {
+                    const res = await api<{ mode: 'wire' | 'gateway'; payUrl?: string }>('payments/easebuzz/initiate', {
+                      bill: payBill.id,
+                      amount: d.amount,
+                      payment_mode: payMethod,
+                      remarks: d.remarks || '',
+                    });
+                    if (res.mode === 'gateway' && res.payUrl) {
+                      window.location.href = res.payUrl;
+                      return;
+                    }
+                    await refreshPayments();
+                    setPayNowBillId(null);
+                    toast('Payment completed via Easebuzz');
+                  } catch (err) {
+                    setFormError((err as Error).message);
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+              >
+                <div className="formgrid">
+                  <label className="field">
+                    Amount to pay (₹)
+                    <input
+                      name="amount"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      defaultValue={(payAvail / 100).toFixed(2)}
+                      required
+                    />
+                  </label>
+                  <label className="field wide">
+                    Remarks
+                    <input name="remarks" placeholder="Optional payment note" />
+                  </label>
+                </div>
+                {formError && <p className="error">{formError}</p>}
+                <div className="actions">
+                  <button type="button" className="btn" onClick={() => setPayNowBillId(null)}>Cancel</button>
+                  <button className="btn primary" disabled={submitting}>Pay via Easebuzz</button>
+                </div>
+              </form>
+            </section>
+          )}
           <section className="panel">
-            <h2>Approved bills · payable balances</h2>
+            <h2>Approved bills — payable balances</h2>
             {renderFilters()}
             <div className="scroll">
               <table>
@@ -1035,14 +1204,29 @@ export default function OneDeskApp() {
                         <td>{money(x.reserved)}</td>
                         <td>{money(x.approved - x.paid - x.reserved)}</td>
                         <td>
-                          {hasRole('chairman', 'finance', 'accounts', 'ceo') && x.approved > x.paid + x.reserved ? (
-                            <button
-                              type="button"
-                              className="btn primary"
-                              onClick={() => setModal({ type: 'newpay', id: x.id })}
-                            >
-                              Prepare release
-                            </button>
+                          {hasRole('chairman', 'ceo') && x.approved > x.paid + x.reserved ? (
+                            <div className="actions" style={{ gap: 6 }}>
+                              {hasRole('chairman') && (
+                                <button
+                                  type="button"
+                                  className="btn primary"
+                                  onClick={() => {
+                                    setPayNowBillId(x.id);
+                                    setPayMethod('qr');
+                                    setFormError('');
+                                  }}
+                                >
+                                  Pay now
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn"
+                                onClick={() => setModal({ type: 'newpay', id: x.id })}
+                              >
+                                Prepare release
+                              </button>
+                            </div>
                           ) : (
                             '—'
                           )}
@@ -1223,7 +1407,7 @@ export default function OneDeskApp() {
                     className="folder"
                     onClick={() => setOwnerFilter(String(id))}
                   >
-                    ▰ {findStaff(id)}
+                    ? {findStaff(id)}
                     <small>{d.filter((x) => x.owner === id).length} documents</small>
                   </button>
                 ))
@@ -1297,7 +1481,7 @@ export default function OneDeskApp() {
           <h2>Vendor master</h2>
           <div className="actions noprint">
             {can('vendor_manage') && (
-              <button type="button" className="btn primary" onClick={() => setModal({ type: 'newvendor' })}>
+              <button type="button" className="btn primary" onClick={() => setPage('newvendor')}>
                 + Add vendor
               </button>
             )}
@@ -1309,7 +1493,7 @@ export default function OneDeskApp() {
                 <tr>
                   <th>Vendor</th>
                   <th>Institution</th>
-                  <th>GSTIN / contact</th>
+                  <th>Address / phone / bank</th>
                   <th>Approved / paid / outstanding</th>
                 </tr>
               </thead>
@@ -1324,9 +1508,12 @@ export default function OneDeskApp() {
                         <td>{x.name}</td>
                         <td>{x.org}</td>
                         <td>
-                          {x.gstin || '—'}
-                          <br />
-                          {x.contact || ''}
+                          {x.address && <>{x.address}<br /></>}
+                          {x.contact && <>Ph: {x.contact}<br /></>}
+                          {x.gstin ? <small>GSTIN: {x.gstin}</small> : (!x.address && !x.contact ? '—' : null)}
+                          {x.account_name && <><br /><small>A/C Name: {x.account_name}</small></>}
+                          {x.bank_account && <><br /><small>A/C: {x.bank_account} · IFSC: {x.ifsc}</small></>}
+                          {x.upi && <><br /><small>UPI: {x.upi}</small></>}
                         </td>
                         <td>
                           {money(ap)} / {money(pd)} / {money(ap - pd)}
@@ -1538,10 +1725,180 @@ export default function OneDeskApp() {
       );
     }
 
+    if (page === 'newbill') {
+      return (
+        <section className="panel">
+          <h2>Create new bill</h2>
+          <form onSubmit={async (e) => {
+            e.preventDefault(); setSubmitting(true); setFormError('');
+            const fd = new FormData(e.currentTarget);
+            const docFile = fd.get('doc_file');
+            const qrFile = fd.get('qr_file');
+            const docCat = String(fd.get('doc_category') || 'invoice');
+            fd.delete('doc_file');
+            fd.delete('qr_file');
+            fd.delete('doc_category');
+            const d = Object.fromEntries(fd.entries()) as Record<string, unknown>;
+            try {
+              const route = { ceo: d['ceo'] ? Number(d['ceo']) : null, chairman: d['chairman'] ? Number(d['chairman']) : null };
+              const r = await api<{ id: number }>('bills', { ...d, route });
+              if (docFile instanceof File && docFile.size > 0) {
+                const up = new FormData();
+                up.append('bill', String(r.id));
+                up.append('category', docCat);
+                up.append('title', docFile.name);
+                up.append('file', docFile);
+                await api('documents', up);
+              }
+              if (qrFile instanceof File && qrFile.size > 0) {
+                const upQr = new FormData();
+                upQr.append('bill', String(r.id));
+                upQr.append('category', 'vendor_qr');
+                upQr.append('title', 'Vendor Payment QR Code');
+                upQr.append('file', qrFile);
+                await api('documents', upQr);
+              }
+              await Promise.all([refreshBills(), refreshDocs()]);
+              toast('Bill draft created');
+              await openDetail('bill', r.id);
+              setPage('bills');
+            } catch (err) { setFormError((err as Error).message); } finally { setSubmitting(false); }
+          }}>
+            <div className="formgrid">
+              <label className="field">Institution
+                <select
+                  name="org"
+                  value={newBillOrg || (INSTITUTIONS.some(([c]) => c === me.org) ? me.org : INSTITUTIONS[0][0])}
+                  onChange={(e) => setNewBillOrg(e.target.value)}
+                  required
+                >
+                  {INSTITUTIONS.map(([code, label]) => (<option key={code} value={code}>{label}</option>))}
+                </select>
+              </label>
+              <label className="field">Department
+                <select name="dept" required defaultValue={me.dept}>
+                  {['Admin','Housekeeping','Networking','Civil','Registrar','Approval - Council','Court Approval','Internet'].map((d) => (<option key={d} value={d}>{d}</option>))}
+                </select>
+              </label>
+              <label className="field">Vendor
+                <select
+                  name="vendor"
+                  required
+                  defaultValue=""
+                  onChange={(e) => {
+                    const v = vendors.find((x) => String(x.id) === e.target.value);
+                    if (v) {
+                      setNewBillBank({
+                        account_name: v.account_name || '',
+                        bank_account: v.bank_account || '',
+                        ifsc: v.ifsc || '',
+                        upi: v.upi || '',
+                      });
+                    }
+                  }}
+                >
+                  <option value="">Select vendor</option>
+                  {vendors
+                    .filter((x) => x.org === (newBillOrg || (INSTITUTIONS.some(([c]) => c === me.org) ? me.org : INSTITUTIONS[0][0])))
+                    .map((x) => (<option key={x.id} value={String(x.id)}>{x.name} - {x.org}</option>))}
+                </select>
+              </label>
+              <label className="field">Category
+                <select name="category" defaultValue="purchase">
+                  {Object.keys(settings.required).map((x) => (<option key={x} value={x}>{nice(x)}</option>))}
+                </select>
+              </label>
+              <label className="field">Invoice number <input name="invoice" required /></label>
+              <label className="field">Invoice date <input name="invoice_date" type="date" defaultValue={today()} required /></label>
+              <label className="field">Received date <input name="received" type="date" defaultValue={today()} required /></label>
+              <label className="field wide">Work / purchase title <input name="title" required /></label>
+              <label className="field wide">Description <textarea name="description" rows={3} /></label>
+              <label className="field">Gross invoice amount (Rs) <input name="gross" type="number" min="0" step="0.01" required /></label>
+              <label className="field">Past payment / deductions (Rs) <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label>
+              <label className="field">Recommended first release (Rs) <input name="requested" type="number" min="0" step="0.01" defaultValue="0" required /></label>
+              <label className="field">CEO reviewer
+                <select name="ceo" required defaultValue="">
+                  {staffOpts('ceo').map(([val, lbl]) => (<option key={String(val)} value={String(val)}>{lbl}</option>))}
+                </select>
+              </label>
+              <label className="field">Chairman
+                <select name="chairman" required defaultValue="">
+                  {staffOpts('chairman').map(([val, lbl]) => (<option key={String(val)} value={String(val)}>{lbl}</option>))}
+                </select>
+              </label>
+              <label className="field">Account holder / bank name <input name="vendor_account_name" value={newBillBank.account_name} onChange={(e) => setNewBillBank((b) => ({ ...b, account_name: e.target.value }))} placeholder="Account holder or bank name" /></label>
+              <label className="field">Vendor bank account number <input name="vendor_bank_account" value={newBillBank.bank_account} onChange={(e) => setNewBillBank((b) => ({ ...b, bank_account: e.target.value }))} placeholder="e.g. 1234567890" /></label>
+              <label className="field">Vendor IFSC code <input name="vendor_ifsc" value={newBillBank.ifsc} onChange={(e) => setNewBillBank((b) => ({ ...b, ifsc: e.target.value }))} placeholder="e.g. SBIN0001234" /></label>
+              <label className="field">Vendor UPI ID <input name="vendor_upi" value={newBillBank.upi} onChange={(e) => setNewBillBank((b) => ({ ...b, upi: e.target.value }))} placeholder="e.g. vendor@upi" /></label>
+              <label className="field">Vendor payment QR code <input name="qr_file" type="file" accept="image/*,.pdf" /></label>
+              <label className="field">Document type
+                <select name="doc_category" defaultValue="invoice">
+                  <option value="invoice">Invoice</option>
+                  <option value="signed_approval">Signed approval</option>
+                  <option value="gate_entry">Gate entry</option>
+                  <option value="store_entry">Store entry</option>
+                  <option value="work_completion">Work completion</option>
+                  <option value="quotation">Quotation</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              <label className="field">Attach vendor / bill document <input name="doc_file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.txt,.csv" /></label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setPage('bills')}>Cancel</button>
+              <button className="btn primary" disabled={submitting}>Create draft</button>
+            </div>
+          </form>
+        </section>
+      );
+    }
+
+    if (page === 'newvendor') {
+      return (
+        <section className="panel">
+          <h2>Add vendor</h2>
+          <form onSubmit={async (e) => {
+            e.preventDefault(); setSubmitting(true); setFormError('');
+            const fd = new FormData(e.currentTarget);
+            const d = Object.fromEntries(fd.entries());
+            try {
+              await api('vendors', d);
+              const vn = await api<Vendor[]>('vendors');
+              setVendors(vn); toast('Vendor added'); setPage('vendors');
+            } catch (err) { setFormError((err as Error).message); } finally { setSubmitting(false); }
+          }}>
+            <div className="formgrid">
+              <label className="field">Institution
+                {isGlobal ? (
+                  <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
+                    {INSTITUTIONS.map(([code, label]) => (<option key={code} value={code}>{label}</option>))}
+                  </select>
+                ) : (<input name="org" defaultValue={me.org} readOnly />)}
+              </label>
+              <label className="field">Company / store name <input name="name" required /></label>
+              <label className="field">Address <input name="address" placeholder="Store / company address" required /></label>
+              <label className="field">Phone number <input name="contact" placeholder="e.g. 9876543210" required /></label>
+              <label className="field">GSTIN <input name="gstin" /></label>
+              <label className="field">Account holder / bank name <input name="account_name" placeholder="e.g. ABC Enterprises / SBI" /></label>
+              <label className="field">Bank account number <input name="bank_account" placeholder="e.g. 1234567890" /></label>
+              <label className="field">IFSC code <input name="ifsc" placeholder="e.g. SBIN0001234" /></label>
+              <label className="field">UPI ID <input name="upi" placeholder="e.g. vendor@upi" /></label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setPage('vendors')}>Cancel</button>
+              <button className="btn primary" disabled={submitting}>Save vendor</button>
+            </div>
+          </form>
+        </section>
+      );
+    }
+
     if (page === 'audit') {
       return (
         <section className="panel">
-          <h2>Audit events · latest 1,000</h2>
+          <h2>Audit events — latest 1,000</h2>
           <div className="scroll">
             <table>
               <thead>
@@ -1638,21 +1995,16 @@ export default function OneDeskApp() {
           ['Approved', money(b.approved)],
           ['Paid', money(b.paid)],
           ['Reserved', money(b.reserved)],
-          ['Description', b.description]
+          ['Description', b.description],
+          ...(b.vendor_account_name ? [['Vendor A/C name', b.vendor_account_name] as [string, string]] : []),
+          ...(b.vendor_bank_account ? [['Vendor A/C & IFSC', `${b.vendor_bank_account}${b.vendor_ifsc ? ' · ' + b.vendor_ifsc : ''}`] as [string, string]] : []),
+          ...(b.vendor_upi ? [['Vendor UPI ID', b.vendor_upi] as [string, string]] : [])
         );
         if (b.owner === me.id) {
           if (b.status === 'draft') {
             actionButtons.push(
               <button key="eb" type="button" className="btn" onClick={() => setModal({ type: 'editbill', id })}>
                 Edit draft
-              </button>,
-              <button
-                key="ab"
-                type="button"
-                className="btn"
-                onClick={() => setModal({ type: 'upload', kind: 'bill', id })}
-              >
-                Attach document
               </button>,
               <button
                 key="sb"
@@ -1715,7 +2067,7 @@ export default function OneDeskApp() {
         }
         if (
           b.status === 'approved' &&
-          hasRole('chairman', 'finance', 'accounts', 'ceo') &&
+          hasRole('chairman', 'ceo') &&
           b.approved > b.paid + b.reserved
         ) {
           actionButtons.push(
@@ -1765,26 +2117,6 @@ export default function OneDeskApp() {
           ['Paid at', dt(p.paid_at)]
         );
         if (p.owner === me.id) {
-          if (p.status === 'requested') {
-            actionButtons.push(
-              <button
-                key="au"
-                type="button"
-                className="btn primary"
-                onClick={() => setModal({ type: 'action', kind: 'payment', id, act: 'authorise' })}
-              >
-                Authorise release
-              </button>,
-              <button
-                key="cn"
-                type="button"
-                className="btn"
-                onClick={() => setModal({ type: 'action', kind: 'payment', id, act: 'cancel' })}
-              >
-                Cancel request
-              </button>
-            );
-          }
           if (p.status === 'authorised') {
             actionButtons.push(
               <button
@@ -1793,7 +2125,7 @@ export default function OneDeskApp() {
                 className="btn primary"
                 onClick={() => setModal({ type: 'action', kind: 'payment', id, act: 'paid' })}
               >
-                Record payment
+                Record payment (UTR)
               </button>,
               <button
                 key="ph"
@@ -1802,6 +2134,14 @@ export default function OneDeskApp() {
                 onClick={() => setModal({ type: 'action', kind: 'payment', id, act: 'hold' })}
               >
                 Hold
+              </button>,
+              <button
+                key="cn"
+                type="button"
+                className="btn danger"
+                onClick={() => setModal({ type: 'action', kind: 'payment', id, act: 'cancel' })}
+              >
+                Cancel
               </button>
             );
           }
@@ -2007,14 +2347,43 @@ export default function OneDeskApp() {
             {closeBtn}
           </div>
           <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => api(`${kind}s/${id}/action`, { ...d, action: act }),
-                () => openDetail(kind, id),
-                kind === 'bill' ? refreshBills : kind === 'payment' ? refreshPayments : refreshTasks
-              )
-            }
+            onSubmit={async (e) => {
+              const isChairmanApprove = kind === 'bill' && act === 'approve' && (x as Bill).stage === 'chairman';
+              if (!isChairmanApprove) {
+                await handleModalSubmit(
+                  e,
+                  (d) => api(`${kind}s/${id}/action`, { ...d, action: act }),
+                  () => openDetail(kind, id),
+                  kind === 'bill' ? refreshBills : kind === 'payment' ? refreshPayments : refreshTasks
+                );
+                return;
+              }
+              e.preventDefault();
+              setSubmitting(true);
+              setFormError('');
+              const fd = new FormData(e.currentTarget);
+              const payChoice = String(fd.get('pay_choice') || 'later');
+              fd.delete('pay_choice');
+              const d = Object.fromEntries(fd.entries());
+              try {
+                await api(`bills/${id}/action`, { ...d, action: 'approve' });
+                await refreshPayments();
+                setModal(null);
+                if (payChoice === 'now') {
+                  setPayNowBillId(id);
+                  setPayMethod('qr');
+                  setPage('payments');
+                  toast('Bill approved — choose payment method');
+                } else {
+                  setPage('payments');
+                  toast('Bill approved — added to payment bucket list');
+                }
+              } catch (err) {
+                setFormError((err as Error).message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
           >
             <div className="formgrid">
               {kind === 'bill' && act === 'approve' && (x as Bill).stage === 'chairman' && (
@@ -2041,20 +2410,16 @@ export default function OneDeskApp() {
                       required
                     />
                   </label>
+                  <label className="field wide">
+                    Payment option
+                    <select name="pay_choice" defaultValue="now">
+                      <option value="now">Pay now (redirect to payment page: QR / UPI ID / Bank transfer)</option>
+                      <option value="later">Pay later (add to payment bucket list)</option>
+                    </select>
+                  </label>
                 </>
               )}
-              {kind === 'payment' && act === 'authorise' && (
-                <label className="field">
-                  Finance release owner
-                  <select name="finance" required defaultValue="">
-                    {staffOpts('finance', x.org).map(([val, lbl]) => (
-                      <option key={String(val)} value={String(val)}>
-                        {lbl}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+
               {act === 'paid' && (
                 <label className="field">
                   Bank UTR / payment reference
@@ -2111,593 +2476,6 @@ export default function OneDeskApp() {
       );
     }
 
-    if (modal.type === 'newbill') {
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Create bill draft</h2>
-            {closeBtn}
-          </div>
-          <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => {
-                  const route = Object.fromEntries(
-                    ['hod', 'gate', 'store', 'accounts', 'ceo', 'chairman'].map((k) => [
-                      k,
-                      d[k] ? Number(d[k]) : null,
-                    ])
-                  );
-                  return api<{ id: number }>('bills', { ...d, route });
-                },
-                (r) => openDetail('bill', (r as { id: number }).id),
-                refreshBills
-              )
-            }
-          >
-            <div className="formgrid">
-              <label className="field">
-                Institution
-                {isGlobal ? (
-                  <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
-                    {INSTITUTIONS.map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                    <option value="SIU">SIU â€” Saroj International University</option>
-                  </select>
-                ) : (
-                  <input name="org" defaultValue={me.org} readOnly />
-                )}
-              </label>
-              <label className="field">
-                Department <span style={{fontSize:11,color:'#888'}}>(section/team this bill belongs to)</span>
-                <select name="dept" required defaultValue={me.dept}>
-                  {['Admin','Housekeeping','Networking','Civil','Registrar','Approval – Council','Court Approval','Internet'].map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Vendor
-                <select name="vendor" required defaultValue="">
-                  <option value="">Select vendor</option>
-                  {vendors.map((x) => (
-                    <option key={x.id} value={String(x.id)}>
-                      {x.name} · {x.org}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Category
-                <select name="category" defaultValue="purchase">
-                  {Object.keys(settings.required).map((x) => (
-                    <option key={x} value={x}>
-                      {nice(x)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Invoice number
-                <input name="invoice" required />
-              </label>
-              <label className="field">
-                Invoice date
-                <input name="invoice_date" type="date" defaultValue={today()} required />
-              </label>
-              <label className="field">
-                Received date
-                <input name="received" type="date" defaultValue={today()} required />
-              </label>
-              <label className="field">
-                Work / purchase title
-                <input name="title" required />
-              </label>
-              <label className="field wide">
-                Description
-                <textarea name="description" />
-              </label>
-              <label className="field">
-                Gross invoice amount (₹)
-                <input name="gross" type="number" min="0" step="0.01" required />
-              </label>
-              <label className="field">
-                Past payment (₹) <span style={{fontSize:11,color:'#888'}}>(optional)</span>
-                <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" />
-              </label>
-              <label className="field">
-                Recommended first release (₹)
-                <input name="requested" type="number" min="0" step="0.01" defaultValue="0" required />
-              </label>
-              <label className="field">
-                HOD reviewer
-                <select name="hod" required defaultValue="">
-                  {staffOpts('hod').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="field">
-                Accounts reviewer
-                <select name="accounts" required defaultValue="">
-                  {staffOpts('accounts').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                CEO reviewer
-                <select name="ceo" required defaultValue="">
-                  {staffOpts('ceo').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl.replace(/\b\w/g, (ch: string) => ch.toUpperCase())}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Chairman
-                <select name="chairman" required defaultValue="">
-                  {staffOpts('chairman').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl.replace(/\b\w/g, (ch: string) => ch.toUpperCase())}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                Create draft
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
-    if (modal.type === 'editbill') {
-      const x = bills.find((b) => b.id === modal.id)!;
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Edit draft · BILL-{modal.id}</h2>
-            {closeBtn}
-          </div>
-          <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => api(`bills/${modal.id}/edit`, d),
-                () => openDetail('bill', modal.id),
-                refreshBills
-              )
-            }
-          >
-            <div className="formgrid">
-              <label className="field wide">
-                Title
-                <input name="title" defaultValue={x.title} required />
-              </label>
-              <label className="field wide">
-                Description
-                <textarea name="description" defaultValue={x.description} />
-              </label>
-              <label className="field">
-                Gross (₹)
-                <input name="gross" type="number" min="0" step="0.01" defaultValue={x.gross / 100} required />
-              </label>
-              <label className="field">
-                Deductions (₹)
-                <input
-                  name="deductions"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  defaultValue={x.deductions / 100}
-                  required
-                />
-              </label>
-              <label className="field">
-                Recommended release (₹)
-                <input
-                  name="requested"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  defaultValue={x.requested / 100}
-                  required
-                />
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                Save correction
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
-    if (modal.type === 'newpay') {
-      const x = bills.find((b) => b.id === modal.id)!;
-      const avail = x.approved - x.paid - x.reserved;
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Prepare payment · BILL-{modal.id}</h2>
-            {closeBtn}
-          </div>
-          <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => api<{ id: number }>('payments', { ...d, bill: modal.id }),
-                (r) => openDetail('payment', (r as { id: number }).id),
-                refreshPayments
-              )
-            }
-          >
-            <div className="formgrid">
-              <div className="info wide">
-                Uncommitted approved balance: {money(avail)}. Enter the full available balance or a smaller amount.
-              </div>
-              <label className="field">
-                Release amount (₹)
-                <input name="amount" type="number" min="0" step="0.01" defaultValue={avail / 100} required />
-              </label>
-              <label className="field">
-                Scheduled release (optional)
-                <input name="release_date" type="date" />
-              </label>
-              <label className="field">
-                Chairman
-                <select name="chairman" required defaultValue={hasRole('chairman') ? String(me.id) : ''}>
-                  {staffOpts('chairman', x.org).map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Finance owner
-                <select name="finance" required defaultValue="">
-                  {staffOpts('finance', x.org).map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field wide">
-                Remarks
-                <textarea name="remarks" />
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                {hasRole('chairman') ? 'Authorise release' : 'Send for authorisation'}
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
-    if (modal.type === 'newtask') {
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Assign work</h2>
-            {closeBtn}
-          </div>
-          <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => api<{ id: number }>('tasks', d),
-                (r) => openDetail('task', (r as { id: number }).id),
-                refreshTasks
-              )
-            }
-          >
-            <div className="formgrid">
-              <label className="field wide">
-                Title
-                <input name="title" required />
-              </label>
-              <label className="field wide">
-                Responsible employee
-                <select name="assignee" required defaultValue="">
-                  {staffOpts()
-                    .filter((x) => String(x[0]) !== String(me.id))
-                    .map(([val, lbl]) => (
-                      <option key={String(val)} value={String(val)}>
-                        {lbl}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label className="field">
-                Type
-                <select name="kind" defaultValue="assignment">
-                  <option value="assignment">Assignment</option>
-                  <option value="meeting_point">Meeting point</option>
-                  <option value="document_request">Document request</option>
-                  <option value="project">Project</option>
-                </select>
-              </label>
-              <label className="field">
-                Priority
-                <select name="priority" defaultValue="normal">
-                  <option value="normal">Normal</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </label>
-              <label className="field">
-                Deadline
-                <input name="due" type="date" required />
-              </label>
-              <label className="field wide">
-                Instructions
-                <textarea name="description" />
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                Assign
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
-    if (modal.type === 'upload') {
-      const { kind, id } = modal;
-      const x = kind === 'bill' ? bills.find((b) => b.id === id) : null;
-      const requiredCats: string[] = kind === 'bill' && x ? (settings.required[x.category] || []) : [];
-      const cats =
-        kind === 'bill' && x
-          ? [...new Set([...requiredCats, 'purchase_order', 'measurement', 'quotation', 'photo', 'other', 'work_completion', 'gate_entry', 'store_entry'])]
-          : kind === 'payment'
-            ? ['payment_proof']
-            : kind === 'task'
-              ? ['completion_evidence', 'other']
-              : null;
-
-      const uploadedDocs = kind && id ? docs.filter((d) => d[kind] === id) : [];
-      const uploadedCats = uploadedDocs.map((d) => d.category);
-      const doneCount = requiredCats.filter((c) => uploadedCats.includes(c)).length;
-
-      const DOC_DESC: Record<string, string> = {
-        invoice: 'Original vendor invoice / bill',
-        signed_approval: 'Signed approval letter from authority',
-        gate_entry: 'Gate register entry / gate pass',
-        store_entry: 'Store inward entry / GRN',
-        work_completion: 'Work completion certificate or report',
-        purchase_order: 'Purchase order (if available)',
-        measurement: 'Measurement book / site measurement sheet',
-        quotation: 'Vendor quotation / rate comparison',
-        photo: 'Site or work photo evidence',
-        payment_proof: 'Bank UTR / payment receipt',
-        completion_evidence: 'Proof of task completion',
-        other: 'Any other relevant document',
-      };
-
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Attach documents{kind && id ? ` · ${kind.toUpperCase()}-${id}` : ''}</h2>
-            {kind && id ? (
-              <button type="button" className="btn primary" onClick={() => openDetail(kind, id)}>Done</button>
-            ) : closeBtn}
-          </div>
-
-          {kind === 'bill' && requiredCats.length > 0 && (
-            <div style={{ marginBottom: 12, padding: '10px 12px', background: 'var(--surface2,#f5f5f5)', borderRadius: 8, border: '1px solid var(--border,#ddd)' }}>
-              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
-                {x?.category ? nice(x.category) : ''} bill — required documents&nbsp;
-                <span style={{ color: doneCount === requiredCats.length ? 'green' : '#c0392b' }}>
-                  ({doneCount}/{requiredCats.length} uploaded)
-                </span>
-              </div>
-              <div style={{ height: 6, background: '#ddd', borderRadius: 4, marginBottom: 10, overflow: 'hidden' }}>
-                <div style={{ height: '100%', width: `${requiredCats.length ? (doneCount / requiredCats.length) * 100 : 0}%`, background: doneCount === requiredCats.length ? 'green' : '#e67e22', borderRadius: 4, transition: 'width 0.3s' }} />
-              </div>
-              {requiredCats.map((c) => {
-                const done = uploadedCats.includes(c);
-                return (
-                  <div key={c} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
-                    {done && <span style={{ fontSize: 16, marginTop: 1 }}>✅</span>}
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{nice(c)}</div>
-                      <div style={{ fontSize: 12, color: '#666' }}>{DOC_DESC[c] || ''}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {kind === 'bill' && (
-            <details style={{ marginBottom: 10, fontSize: 12, color: '#555' }}>
-              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Optional documents bhi attach kar sakte ho ▾</summary>
-              <div style={{ marginTop: 6, paddingLeft: 8 }}>
-                {['purchase_order', 'measurement', 'quotation', 'photo', 'other'].map((c) => (
-                  <div key={c} style={{ marginBottom: 4 }}>
-                    <strong>{nice(c)}:</strong> {DOC_DESC[c]}
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
-
-          <form
-            key={uploadedDocs.length}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setSubmitting(true);
-              setFormError('');
-              const fd = new FormData(e.currentTarget);
-              if (kind && id) fd.append(kind, String(id));
-              try {
-                await api('documents', fd);
-                const dc = await api<Doc[]>('documents');
-                setDocs(dc);
-                toast('Document uploaded — attach another or click Done');
-                (e.target as HTMLFormElement).reset();
-              } catch (err) {
-                setFormError((err as Error).message);
-              } finally {
-                setSubmitting(false);
-              }
-            }}
-          >
-            <div className="formgrid">
-              <label className="field wide">
-                Document title
-                <input name="title" required />
-              </label>
-              <label className="field">
-                Category
-                {cats ? (
-                  <select name="category" defaultValue={cats[0]}>
-                    {cats.map((c) => (
-                      <option key={c} value={c}>
-                        {nice(c)}{requiredCats.includes(c) && !uploadedCats.includes(c) ? ' (required)' : ''}{requiredCats.includes(c) && uploadedCats.includes(c) ? ' ✅' : ''}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input name="category" defaultValue="Monthly report" required />
-                )}
-              </label>
-              {!kind && (
-                <>
-                  <label className="field">
-                    Employee folder
-                    <select name="owner" required defaultValue={String(me.id)}>
-                      {staffOpts().map(([val, lbl]) => (
-                        <option key={String(val)} value={String(val)}>
-                          {lbl}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    Visibility
-                    <select name="visibility" defaultValue="private">
-                      <option value="private">Owner &amp; group management</option>
-                      <option value="department">Department</option>
-                      <option value="institution">Institution</option>
-                    </select>
-                  </label>
-                </>
-              )}
-              <label className="field wide">
-                File (maximum 20 MB)
-                <input
-                  name="file"
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.txt,.csv"
-                  required
-                />
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                {submitting ? 'Uploading…' : 'Upload'}
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
-    if (modal.type === 'newvendor') {
-      return (
-        <>
-          <div className="modalhead">
-            <h2>Add vendor</h2>
-            {closeBtn}
-          </div>
-          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('vendors', d), undefined, async () => { const vn = await api<Vendor[]>('vendors'); setVendors(vn); })}>
-            <div className="formgrid">
-              <label className="field">
-                Institution
-                {isGlobal ? (
-                  <select name="org" defaultValue={INSTITUTIONS[0][0]} required>
-                    {INSTITUTIONS.map(([code, label]) => (
-                      <option key={code} value={code}>
-                        {label}
-                      </option>
-                    ))}
-                    <option value="SIU">SIU â€” Saroj International University</option>
-                  </select>
-                ) : (
-                  <input name="org" defaultValue={me.org} readOnly />
-                )}
-              </label>
-              <label className="field">
-                Vendor name
-                <input name="name" required />
-              </label>
-              <label className="field">
-                GSTIN
-                <input name="gstin" />
-              </label>
-              <label className="field">
-                Contact details
-                <input name="contact" />
-              </label>
-            </div>
-            {formError && <p className="error">{formError}</p>}
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                Save
-              </button>
-            </div>
-          </form>
-        </>
-      );
-    }
-
     if (modal.type === 'newuser') {
       return (
         <>
@@ -2734,7 +2512,6 @@ export default function OneDeskApp() {
                     </option>
                   ))}
                   <option value="GROUP">GROUP — Group-wide (Admin / CEO / Chairman)</option>
-                  <option value="SIU">SIU â€” Saroj International University</option>
                 </select>
               </label>
               <label className="field">
@@ -2766,7 +2543,7 @@ export default function OneDeskApp() {
       return (
         <>
           <div className="modalhead">
-            <h2>Access · {x.name}</h2>
+            <h2>Access — {x.name}</h2>
             {closeBtn}
           </div>
           <form
@@ -2899,9 +2676,148 @@ export default function OneDeskApp() {
                 try { await onConfirm(); } catch (err) { setFormError((err as Error).message); } finally { setSubmitting(false); }
               }}
             >
-              {submitting ? 'Deletingâ€¦' : 'Yes, delete'}
+              {submitting ? 'Deleting…' : 'Yes, delete'}
             </button>
           </div>
+        </>
+      );
+    }
+
+    if (modal.type === 'newpay') {
+      const b = bills.find((x) => x.id === modal.id);
+      if (!b) return null;
+      const avail = Math.max(0, b.approved - b.paid - b.reserved);
+      return (
+        <>
+          <div className="modalhead">
+            <h2>Prepare payment — BILL-{b.id}</h2>
+            {closeBtn}
+          </div>
+          <form
+            onSubmit={(e) =>
+              handleModalSubmit(
+                e,
+                (d) => api('payments', { ...d, bill: b.id }),
+                () => {
+                  setModal(null);
+                  setPage('payments');
+                },
+                refreshPayments
+              )
+            }
+          >
+            <div className="formgrid">
+              <label className="field">
+                Release amount (₹)
+                <input
+                  name="amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  defaultValue={(avail / 100).toFixed(2)}
+                  required
+                />
+              </label>
+              <label className="field">
+                Scheduled release date (optional)
+                <input name="release_date" type="date" />
+              </label>
+              <label className="field wide">
+                Remarks
+                <textarea name="remarks" />
+              </label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setModal(null)}>
+                Cancel
+              </button>
+              <button className="btn primary" disabled={submitting}>
+                Authorise release
+              </button>
+            </div>
+          </form>
+        </>
+      );
+    }
+
+    if (modal.type === 'editbill') {
+      const b = bills.find((x) => x.id === modal.id);
+      if (!b) return null;
+      return (
+        <>
+          <div className="modalhead">
+            <h2>Edit draft — BILL-{b.id}</h2>
+            <button type="button" className="btn" onClick={() => openDetail('bill', b.id)}>
+              Back
+            </button>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSubmitting(true);
+              setFormError('');
+              const d = Object.fromEntries(new FormData(e.currentTarget).entries());
+              try {
+                await api(`bills/${b.id}/edit`, d);
+                await refreshBills();
+                toast('Draft updated');
+                await openDetail('bill', b.id);
+              } catch (err) {
+                setFormError((err as Error).message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
+          >
+            <div className="formgrid">
+              <label className="field wide">
+                Work / purchase title
+                <input name="title" defaultValue={b.title} required />
+              </label>
+              <label className="field wide">
+                Description
+                <textarea name="description" rows={3} defaultValue={b.description} />
+              </label>
+              <label className="field">
+                Gross invoice amount (Rs)
+                <input name="gross" type="number" min="0" step="0.01" defaultValue={(b.gross / 100).toFixed(2)} required />
+              </label>
+              <label className="field">
+                Past payment / deductions (Rs)
+                <input name="deductions" type="number" min="0" step="0.01" defaultValue={(b.deductions / 100).toFixed(2)} />
+              </label>
+              <label className="field">
+                Recommended first release (Rs)
+                <input name="requested" type="number" min="0" step="0.01" defaultValue={(b.requested / 100).toFixed(2)} required />
+              </label>
+              <label className="field">
+                Account holder / bank name
+                <input name="vendor_account_name" defaultValue={b.vendor_account_name || ''} placeholder="Account holder or bank name" />
+              </label>
+              <label className="field">
+                Vendor bank account number
+                <input name="vendor_bank_account" defaultValue={b.vendor_bank_account || ''} placeholder="e.g. 1234567890" />
+              </label>
+              <label className="field">
+                Vendor IFSC code
+                <input name="vendor_ifsc" defaultValue={b.vendor_ifsc || ''} placeholder="e.g. SBIN0001234" />
+              </label>
+              <label className="field">
+                Vendor UPI ID
+                <input name="vendor_upi" defaultValue={b.vendor_upi || ''} placeholder="e.g. vendor@upi" />
+              </label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => openDetail('bill', b.id)}>
+                Cancel
+              </button>
+              <button className="btn primary" disabled={submitting}>
+                Save changes
+              </button>
+            </div>
+          </form>
         </>
       );
     }
@@ -3008,8 +2924,12 @@ export default function OneDeskApp() {
                 type="button"
                 className="btn"
                 onClick={async () => {
-                  await refresh();
-                  toast('Updated');
+                  try {
+                    await refresh();
+                    toast('Updated');
+                  } catch (err) {
+                    toast((err as Error).message);
+                  }
                 }}
               >
                 Refresh

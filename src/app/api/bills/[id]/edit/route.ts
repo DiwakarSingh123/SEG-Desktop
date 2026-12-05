@@ -30,6 +30,10 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           gross,
           deductions: ded,
           requested,
+          vendor_account_name: textval(d, 'vendor_account_name', 200, false),
+          vendor_bank_account: textval(d, 'vendor_bank_account', 30, false),
+          vendor_ifsc: textval(d, 'vendor_ifsc', 15, false),
+          vendor_upi: textval(d, 'vendor_upi', 100, false),
           updated: nowIso(),
         },
       }

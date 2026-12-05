@@ -39,8 +39,10 @@ export interface UserRow {
 }
 
 export async function requireUser(req: NextRequest, dbArg?: Db): Promise<UserRow> {
-  const db = dbArg ?? (await getDb());
   const token = req.cookies.get('seg_session')?.value || '';
+  if (!token) fail('Please sign in', 401);
+
+  const db = dbArg ?? (await getDb());
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   const nowSec = Date.now() / 1000;
   const session = await db.collection('sessions').findOne({
@@ -152,6 +154,38 @@ export async function getPay(
     .findOne({ id: Number(p.bill) }, { projection: { _id: 0 } })) as Record<string, unknown> | null;
   if (!b || !canPay(u, b, p)) fail('Payment not found', 404);
   return { payment: p, bill: b };
+}
+
+export function canAccessDoc(
+  u: UserRow,
+  x: Record<string, unknown>,
+  billMap: Map<number, Record<string, unknown>>,
+  taskMap: Map<number, Record<string, unknown>>,
+  paymentMap: Map<number, Record<string, unknown>>
+): boolean {
+  if (x.bill) {
+    const b = billMap.get(Number(x.bill));
+    return Boolean(b && canBill(u, b));
+  }
+  if (x.task) {
+    const t = taskMap.get(Number(x.task));
+    return Boolean(t && canTask(u, t));
+  }
+  if (x.payment) {
+    const p = paymentMap.get(Number(x.payment));
+    if (!p) return false;
+    const b = billMap.get(Number(p.bill));
+    return Boolean(b && canPay(u, b, p));
+  }
+  return (
+    u.id === x.owner ||
+    u.id === x.uploader ||
+    (hasPermission(u, 'drive_view') &&
+      (u.role === 'chairman' ||
+        u.role === 'ceo' ||
+        (x.visibility !== 'private' &&
+          inScope(u, String(x.org), x.visibility === 'department' ? String(x.dept) : null))))
+  );
 }
 
 export async function docAccess(db: Db, u: UserRow, x: Record<string, unknown>): Promise<boolean> {

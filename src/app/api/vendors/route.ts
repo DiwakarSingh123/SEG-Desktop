@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, nextId, nowIso } from '@/lib/db';
-import { audit, fail, handleError, inScope, need, requireUser, textval } from '@/lib/auth';
+import { audit, fail, handleError, hasPermission, inScope, need, requireUser, textval } from '@/lib/auth';
 
 export async function GET(req: NextRequest) {
   try {
@@ -8,9 +8,12 @@ export async function GET(req: NextRequest) {
     const u = await requireUser(req, db);
     const rows = (await db
       .collection('vendors')
-      .find({}, { projection: { _id: 0, bank_ref: 0, created: 0 } })
+      .find({}, { projection: { _id: 0, created: 0 } })
       .sort({ name: 1 })
       .toArray()) as Array<Record<string, unknown>>;
+    if (hasPermission(u, 'bill_create')) {
+      return NextResponse.json(rows);
+    }
     return NextResponse.json(rows.filter((x) => inScope(u, String(x.org))));
   } catch (err) {
     return handleError(err);
@@ -35,8 +38,13 @@ export async function POST(req: NextRequest) {
       id: newId,
       name,
       org,
+      address: textval(d, 'address', 500, false),
       gstin: textval(d, 'gstin', 30, false),
       contact: textval(d, 'contact', 200, false),
+      account_name: textval(d, 'account_name', 200, false),
+      bank_account: textval(d, 'bank_account', 30, false),
+      ifsc: textval(d, 'ifsc', 15, false),
+      upi: textval(d, 'upi', 100, false),
       bank_ref: '',
       created: nowIso(),
     });

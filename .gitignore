@@ -1,5 +1,7 @@
 node_modules/
 .next/
+.venv/
 data/
 .env
 .env.local
+tsconfig.tsbuildinfo

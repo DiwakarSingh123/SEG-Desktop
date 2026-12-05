@@ -35,17 +35,18 @@ export async function POST(req: NextRequest) {
       fail('Invalid credentials', 401);
     }
 
-    await db.collection('login_attempts').deleteOne({ key });
-    await db.collection('sessions').deleteMany({ expires: { $lt: nowSec } });
-
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    await db.collection('sessions').insertOne({
-      token: tokenHash,
-      user_id: u.id,
-      expires: nowSec + SESSION_HOURS * 3600,
-    });
-    await audit(db, u, 'login', 'user', u.id);
+    await Promise.all([
+      attempt ? db.collection('login_attempts').deleteOne({ key }) : Promise.resolve(),
+      db.collection('sessions').deleteMany({ expires: { $lt: nowSec } }),
+      db.collection('sessions').insertOne({
+        token: tokenHash,
+        user_id: u.id,
+        expires: nowSec + SESSION_HOURS * 3600,
+      }),
+      audit(db, u, 'login', 'user', u.id),
+    ]);
 
     const res = NextResponse.json(safeUser(u));
     res.cookies.set('seg_session', token, {

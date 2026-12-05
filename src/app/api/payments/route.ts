@@ -11,7 +11,6 @@ import {
   inScope,
   isValidYmd,
   parseMoney,
-  requireStaff,
   requireUser,
   textval,
 } from '@/lib/auth';
@@ -67,11 +66,11 @@ export async function POST(req: NextRequest) {
     const amount = parseMoney(d.amount);
 
     if (
-      !['chairman', 'finance', 'accounts', 'ceo'].includes(u.role) ||
+      !['chairman', 'ceo'].includes(u.role) ||
       !inScope(u, String(b.org), String(b.dept)) ||
       b.status !== 'approved'
     ) {
-      fail('Only authorised finance roles may prepare approved bills', 403);
+      fail('Only Chairman or CEO may prepare approved bills for payment', 403);
     }
 
     const existingPays = await db
@@ -87,29 +86,20 @@ export async function POST(req: NextRequest) {
       fail('Payment exceeds uncommitted approved balance');
     }
 
-    const chairman = await requireStaff(db, d.chairman, String(b.org), 'chairman');
-    const release = await requireStaff(db, d.finance, String(b.org), 'finance');
-    const status = u.role === 'chairman' ? 'authorised' : 'requested';
-    const owner = status === 'authorised' ? release.id : chairman.id;
     const scheduled = textval(d, 'release_date', 10, false);
     if (scheduled && !isValidYmd(scheduled)) {
       fail('Invalid release date');
     }
 
-    let pdue = deadlineIso(await getSla(db, status === 'authorised' ? 'payment' : 'chairman'));
-    if (status === 'authorised' && scheduled) {
-      const schedIso = new Date(`${scheduled}T23:59:59+05:30`).toISOString().replace(/\.\d{3}Z$/, 'Z');
-      if (schedIso > pdue) pdue = schedIso;
-    }
-
     const ts = nowIso();
+    const pdue = deadlineIso(await getSla(db, 'payment'));
     const newId = await nextId(db, 'payments');
     await db.collection('payments').insertOne({
       id: newId,
       bill: Number(b.id),
       amount,
-      status,
-      owner,
+      status: 'authorised',
+      owner: u.id,
       creator: u.id,
       bucket_since: ts,
       due: pdue,
@@ -123,10 +113,10 @@ export async function POST(req: NextRequest) {
     await audit(
       db,
       u,
-      'create_' + status,
+      'create_authorised',
       'payment',
       newId,
-      JSON.stringify({ bill: b.id, amount_paise: amount, finance: release.id })
+      JSON.stringify({ bill: b.id, amount_paise: amount })
     );
 
     return NextResponse.json({ id: newId });

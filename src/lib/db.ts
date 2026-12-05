@@ -64,6 +64,14 @@ async function connectAndSeed(): Promise<Db> {
 
   const db = client.db(process.env.MONGODB_DB || 'seg_onedesk');
 
+  // Fast-path: skip index creation and seeding if already initialized
+  const initDoc = (await db.collection('settings').findOne({ key: 'db_init' })) as {
+    version?: number;
+  } | null;
+  if (initDoc?.version === 1) {
+    return db;
+  }
+
   // Ensure indexes
   await Promise.all([
     db.collection('users').createIndex({ username: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } }),
@@ -104,18 +112,17 @@ async function connectAndSeed(): Promise<Db> {
 
   // Seed demo role users + sample vendor if enabled
   if (process.env.SEED_DEMO_USERS !== '0') {
-    const demoPass = pwHash(process.env.DEMO_PASSWORD || 'OneDesk@12345');
+    let demoPassHash: string | null = null;
+    const getDemoPassHash = () => {
+      if (!demoPassHash) {
+        demoPassHash = pwHash(process.env.DEMO_PASSWORD || 'OneDesk@12345');
+      }
+      return demoPassHash;
+    };
     const demoRoles: Array<[string, string, string, string, string]> = [
-      ['employee', 'Rahul Employee', 'employee', 'SIU', 'IT'],
-      ['hod', 'Amit HOD', 'hod', 'SIU', 'IT'],
-      ['gate', 'Ramesh Gate', 'gate', 'SIU', 'IT'],
-      ['store', 'Suresh Store', 'store', 'SIU', 'IT'],
-      ['accounts', 'Priya Accounts', 'accounts', 'SIU', 'IT'],
-      ['ceo', 'Vikram CEO', 'ceo', 'GROUP', 'Management'],
-      ['chairman', 'Dr. Chairman', 'chairman', 'GROUP', 'Management'],
-      ['finance', 'Neha Finance', 'finance', 'SIU', 'IT'],
-      ['purchase', 'Karan Purchase', 'purchase', 'SIU', 'IT'],
-      ['auditor', 'Anil Auditor', 'auditor', 'SIU', 'IT'],
+      ['employee', 'Employee', 'employee', 'SIU', 'IT'],
+      ['ceo', 'CEO', 'ceo', 'GROUP', 'Management'],
+      ['chairman', 'Chairman', 'chairman', 'GROUP', 'Management'],
     ];
 
     for (const [uname, fullName, role, org, dept] of demoRoles) {
@@ -131,7 +138,7 @@ async function connectAndSeed(): Promise<Db> {
           role,
           org,
           dept,
-          hash: demoPass,
+          hash: getDemoPassHash(),
           active: 1,
           permissions: '{}',
           created: nowIso(),
@@ -154,12 +161,19 @@ async function connectAndSeed(): Promise<Db> {
     }
   }
 
-  // Seed SLA settings
-  await db.collection('settings').updateOne(
-    { key: 'sla' },
-    { $setOnInsert: { key: 'sla', value: JSON.stringify(DEFAULT_SLA) } },
-    { upsert: true }
-  );
+  // Seed SLA settings & mark DB initialized
+  await Promise.all([
+    db.collection('settings').updateOne(
+      { key: 'sla' },
+      { $setOnInsert: { key: 'sla', value: JSON.stringify(DEFAULT_SLA) } },
+      { upsert: true }
+    ),
+    db.collection('settings').updateOne(
+      { key: 'db_init' },
+      { $set: { key: 'db_init', version: 1 } },
+      { upsert: true }
+    ),
+  ]);
 
   return db;
 }

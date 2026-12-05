@@ -5,7 +5,7 @@ import { deleteFromCloudinary, uploadToCloudinary } from '@/lib/cloudinary';
 import { getDb, nextId, nowIso } from '@/lib/db';
 import {
   audit,
-  docAccess,
+  canAccessDoc,
   fail,
   getBill,
   getPay,
@@ -24,15 +24,21 @@ export async function GET(req: NextRequest) {
   try {
     const db = await getDb();
     const u = await requireUser(req, db);
-    const [docs, users] = await Promise.all([
+    const [docs, users, bills, tasks, payments] = await Promise.all([
       db.collection('documents').find({}, { projection: { _id: 0 } }).sort({ id: -1 }).toArray(),
       db.collection('users').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+      db.collection('bills').find({}, { projection: { _id: 0, id: 1, creator: 1, owner: 1, org: 1, dept: 1 } }).toArray(),
+      db.collection('tasks').find({}, { projection: { _id: 0, id: 1, creator: 1, owner: 1, assignee: 1, org: 1, dept: 1 } }).toArray(),
+      db.collection('payments').find({}, { projection: { _id: 0, id: 1, bill: 1, owner: 1 } }).toArray(),
     ]);
     const userMap = new Map(users.map((usr) => [Number(usr.id), String(usr.name)]));
+    const billMap = new Map(bills.map((b) => [Number(b.id), b as Record<string, unknown>]));
+    const taskMap = new Map(tasks.map((t) => [Number(t.id), t as Record<string, unknown>]));
+    const paymentMap = new Map(payments.map((p) => [Number(p.id), p as Record<string, unknown>]));
 
     const allowed: Array<Record<string, unknown>> = [];
     for (const x of docs) {
-      if (await docAccess(db, u, x)) {
+      if (canAccessDoc(u, x, billMap, taskMap, paymentMap)) {
         const { storage: _s, ...rest } = x;
         allowed.push({
           ...rest,

@@ -4,9 +4,7 @@ import {
   audit,
   fail,
   getPay,
-  getSla,
   handleError,
-  requireStaff,
   requireUser,
   textval,
 } from '@/lib/auth';
@@ -37,23 +35,16 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     let bucket = String(p.bucket_since);
     let utr = String(p.utr ?? '');
     let paid = String(p.paid_at ?? '');
+    let paymentMode = String(p.payment_mode ?? '');
 
     if (u.id !== owner) fail('Only current owner may act', 403);
 
-    if (action === 'authorise' && status === 'requested' && u.role === 'chairman') {
-      const release = await requireStaff(db, d.finance, String(b.org), 'finance');
-      owner = release.id;
-      status = 'authorised';
-      bucket = nowIso();
-      due = deadlineIso(await getSla(db, 'payment'));
-      if (p.release_date) {
-        const schedIso = new Date(`${p.release_date}T23:59:59+05:30`)
-          .toISOString()
-          .replace(/\.\d{3}Z$/, 'Z');
-        if (schedIso > due) due = schedIso;
-      }
-    } else if (action === 'paid' && status === 'authorised' && u.role === 'finance') {
+    if (action === 'paid' && status === 'authorised' && u.role === 'chairman') {
       utr = textval(d, 'utr', 150);
+      const rawMode = String(d.payment_mode ?? '').trim();
+      if (rawMode && ['qr', 'upi', 'bank'].includes(rawMode)) {
+        paymentMode = rawMode;
+      }
       if (p.release_date && istTodayYmd() < String(p.release_date)) {
         fail('Payment is scheduled for a later date');
       }
@@ -62,11 +53,11 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
       paid = nowIso();
       status = 'paid';
       due = null;
-    } else if (action === 'hold' && status === 'authorised' && u.role === 'finance' && remark) {
+    } else if (action === 'hold' && status === 'authorised' && u.role === 'chairman' && remark) {
       status = 'hold';
-    } else if (action === 'resume' && status === 'hold' && u.role === 'finance' && remark) {
+    } else if (action === 'resume' && status === 'hold' && u.role === 'chairman' && remark) {
       status = 'authorised';
-    } else if (action === 'cancel' && status === 'requested' && u.role === 'chairman' && remark) {
+    } else if (action === 'cancel' && status === 'authorised' && u.role === 'chairman' && remark) {
       status = 'cancelled';
       due = null;
     } else {
@@ -84,6 +75,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           updated: nowIso(),
           utr,
           paid_at: paid,
+          payment_mode: paymentMode,
           remarks: remark,
         },
       }

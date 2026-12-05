@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { REQUIRED_DOCS } from '@/lib/constants';
 import { deadlineIso, getDb, nowIso } from '@/lib/db';
 import {
   audit,
@@ -39,13 +38,6 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
     }
 
     if (action === 'submit' && status === 'draft') {
-      const docs = (await db
-        .collection('documents')
-        .find({ bill: id }, { projection: { category: 1 } })
-        .toArray()) as unknown as Array<{ category: string }>;
-      const have = new Set(docs.map((x) => x.category));
-      const missing = REQUIRED_DOCS[String(b.category)].filter((c) => !have.has(c)).sort();
-      if (missing.length) fail('Missing documents: ' + missing.join(', '));
       for (const step of route) {
         await requireStaff(db, step.id, String(b.org), step.role);
       }
@@ -71,7 +63,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           status = 'approved';
           stage = 'approved';
           due = null;
-        } else {
+        } else if (stage === 'ceo') {
           index += 1;
           const step = route[index];
           await requireStaff(db, step.id, String(b.org), step.role);
@@ -79,6 +71,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
           owner = step.id;
           due = deadlineIso(await getSla(db, stage));
           old = nowIso();
+        } else {
+          fail('Action is not valid for the current stage');
         }
       } else {
         if (!remark) fail('Enter a reason');
