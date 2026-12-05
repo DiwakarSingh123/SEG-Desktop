@@ -88,19 +88,10 @@ export async function POST(req: NextRequest) {
     }
 
     const route = (d.route ?? {}) as Record<string, unknown>;
-    const roles = [
-      'hod',
-      ...(cat === 'purchase' ? ['gate', 'store'] : []),
-      'accounts',
-      ...(route.ceo ? ['ceo'] : []),
-      'chairman',
-    ];
+    const roles = ['hod', 'ceo', 'accounts', 'chairman'];
     const routing: Array<{ role: string; id: number }> = [];
     for (const r of roles) {
       const x = await requireStaff(db, route[r], org, r);
-      if (r === 'hod' && x.dept !== dept) {
-        fail('HOD must belong to the department');
-      }
       if (x.id === u.id || routing.some((i) => i.id === x.id)) {
         fail('Use independent reviewers; submitter cannot approve own bill');
       }

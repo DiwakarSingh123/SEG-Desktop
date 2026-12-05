@@ -48,7 +48,15 @@ async function connectAndSeed(): Promise<Db> {
     throw new Error('MONGODB_URI is not configured');
   }
 
-  const client = globalForMongo.mongoClient ?? new MongoClient(uri);
+  const client =
+    globalForMongo.mongoClient ??
+    new MongoClient(uri, {
+      maxPoolSize: 10,
+      minPoolSize: 2,
+      serverSelectionTimeoutMS: 5000,
+      socketTimeoutMS: 10000,
+      connectTimeoutMS: 5000,
+    });
   if (!globalForMongo.mongoClient) {
     await client.connect();
     globalForMongo.mongoClient = client;

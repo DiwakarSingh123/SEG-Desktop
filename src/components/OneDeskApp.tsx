@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { INSTITUTIONS } from '@/lib/constants';
@@ -250,6 +250,7 @@ type ModalState =
   | { type: 'newuser' }
   | { type: 'edituser'; id: number }
   | { type: 'sla' }
+  | { type: 'confirm'; message: string; onConfirm: () => Promise<void> }
   | { type: 'password' };
 
 export default function OneDeskApp() {
@@ -360,6 +361,27 @@ export default function OneDeskApp() {
     },
     [me, page]
   );
+
+  const refreshBills = useCallback(async () => {
+    const bl = await api<Bill[]>('bills');
+    setBills(bl);
+  }, []);
+
+  const refreshPayments = useCallback(async () => {
+    const [bl, py] = await Promise.all([api<Bill[]>('bills'), api<Payment[]>('payments')]);
+    setBills(bl);
+    setPayments(py);
+  }, []);
+
+  const refreshTasks = useCallback(async () => {
+    const tk = await api<Task[]>('tasks');
+    setTasks(tk);
+  }, []);
+
+  const refreshDocs = useCallback(async () => {
+    const dc = await api<Doc[]>('documents');
+    setDocs(dc);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -554,7 +576,8 @@ export default function OneDeskApp() {
   const handleModalSubmit = async (
     e: React.FormEvent<HTMLFormElement>,
     handler: (obj: Record<string, unknown>, fd: FormData) => Promise<unknown>,
-    after?: (res: unknown) => Promise<void> | void
+    after?: (res: unknown) => Promise<void> | void,
+    refreshFn?: () => Promise<void>
   ) => {
     e.preventDefault();
     setSubmitting(true);
@@ -564,7 +587,7 @@ export default function OneDeskApp() {
     try {
       const r = await handler(obj, fd);
       setModal(null);
-      await refresh();
+      await (refreshFn ?? refresh)();
       toast('Saved successfully');
       if (after) await after(r);
     } catch (err) {
@@ -1467,7 +1490,8 @@ export default function OneDeskApp() {
                                 if (!window.confirm(`Delete user "${x.name}" (${x.username})?`)) return;
                                 try {
                                   await api(`staff/${x.id}/delete`, {});
-                                  await refresh();
+                                  const st = await api<User[]>('staff');
+                                  setStaff(st);
                                   toast('User deleted');
                                 } catch (err) {
                                   toast((err as Error).message);
@@ -1711,17 +1735,18 @@ export default function OneDeskApp() {
               key="db"
               type="button"
               className="btn danger"
-              onClick={async () => {
-                if (!window.confirm(`Delete BILL-${id} (${b.title}) and its linked records?`)) return;
-                try {
-                  await api(`bills/${id}/delete`, {});
-                  setModal(null);
-                  await refresh();
-                  toast('Bill deleted');
-                } catch (err) {
-                  toast((err as Error).message);
-                }
-              }}
+              onClick={() =>
+                setModal({
+                  type: 'confirm',
+                  message: `Delete BILL-${id} (${b.title}) and its linked records?`,
+                  onConfirm: async () => {
+                    await api(`bills/${id}/delete`, {});
+                    setModal(null);
+                    await refreshBills();
+                    toast('Bill deleted');
+                  },
+                })
+              }
             >
               Delete bill
             </button>
@@ -1986,7 +2011,8 @@ export default function OneDeskApp() {
               handleModalSubmit(
                 e,
                 (d) => api(`${kind}s/${id}/action`, { ...d, action: act }),
-                () => openDetail(kind, id)
+                () => openDetail(kind, id),
+                kind === 'bill' ? refreshBills : kind === 'payment' ? refreshPayments : refreshTasks
               )
             }
           >
@@ -2105,7 +2131,8 @@ export default function OneDeskApp() {
                   );
                   return api<{ id: number }>('bills', { ...d, route });
                 },
-                (r) => openDetail('bill', (r as { id: number }).id)
+                (r) => openDetail('bill', (r as { id: number }).id),
+                refreshBills
               )
             }
           >
@@ -2119,15 +2146,19 @@ export default function OneDeskApp() {
                         {label}
                       </option>
                     ))}
-                    <option value="SIU">SIU</option>
+                    <option value="SIU">SIU â€” Saroj International University</option>
                   </select>
                 ) : (
                   <input name="org" defaultValue={me.org} readOnly />
                 )}
               </label>
               <label className="field">
-                Department
-                <input name="dept" defaultValue={me.dept} required />
+                Department <span style={{fontSize:11,color:'#888'}}>(section/team this bill belongs to)</span>
+                <select name="dept" required defaultValue={me.dept}>
+                  {['Admin','Housekeeping','Networking','Civil','Registrar','Approval – Council','Court Approval','Internet'].map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
               </label>
               <label className="field">
                 Vendor
@@ -2175,8 +2206,8 @@ export default function OneDeskApp() {
                 <input name="gross" type="number" min="0" step="0.01" required />
               </label>
               <label className="field">
-                Deductions (₹)
-                <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" required />
+                Past payment (₹) <span style={{fontSize:11,color:'#888'}}>(optional)</span>
+                <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" />
               </label>
               <label className="field">
                 Recommended first release (₹)
@@ -2192,26 +2223,7 @@ export default function OneDeskApp() {
                   ))}
                 </select>
               </label>
-              <label className="field">
-                Gate reviewer (purchase only)
-                <select name="gate" defaultValue="">
-                  {staffOpts('gate').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                Store reviewer (purchase only)
-                <select name="store" defaultValue="">
-                  {staffOpts('store').map(([val, lbl]) => (
-                    <option key={String(val)} value={String(val)}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </label>
+
               <label className="field">
                 Accounts reviewer
                 <select name="accounts" required defaultValue="">
@@ -2223,11 +2235,11 @@ export default function OneDeskApp() {
                 </select>
               </label>
               <label className="field">
-                CEO reviewer (optional)
-                <select name="ceo" defaultValue="">
+                CEO reviewer
+                <select name="ceo" required defaultValue="">
                   {staffOpts('ceo').map(([val, lbl]) => (
                     <option key={String(val)} value={String(val)}>
-                      {lbl}
+                      {lbl.replace(/\b\w/g, (ch: string) => ch.toUpperCase())}
                     </option>
                   ))}
                 </select>
@@ -2237,7 +2249,7 @@ export default function OneDeskApp() {
                 <select name="chairman" required defaultValue="">
                   {staffOpts('chairman').map(([val, lbl]) => (
                     <option key={String(val)} value={String(val)}>
-                      {lbl}
+                      {lbl.replace(/\b\w/g, (ch: string) => ch.toUpperCase())}
                     </option>
                   ))}
                 </select>
@@ -2270,7 +2282,8 @@ export default function OneDeskApp() {
               handleModalSubmit(
                 e,
                 (d) => api(`bills/${modal.id}/edit`, d),
-                () => openDetail('bill', modal.id)
+                () => openDetail('bill', modal.id),
+                refreshBills
               )
             }
           >
@@ -2338,7 +2351,8 @@ export default function OneDeskApp() {
               handleModalSubmit(
                 e,
                 (d) => api<{ id: number }>('payments', { ...d, bill: modal.id }),
-                (r) => openDetail('payment', (r as { id: number }).id)
+                (r) => openDetail('payment', (r as { id: number }).id),
+                refreshPayments
               )
             }
           >
@@ -2405,7 +2419,8 @@ export default function OneDeskApp() {
               handleModalSubmit(
                 e,
                 (d) => api<{ id: number }>('tasks', d),
-                (r) => openDetail('task', (r as { id: number }).id)
+                (r) => openDetail('task', (r as { id: number }).id),
+                refreshTasks
               )
             }
           >
@@ -2469,44 +2484,103 @@ export default function OneDeskApp() {
     if (modal.type === 'upload') {
       const { kind, id } = modal;
       const x = kind === 'bill' ? bills.find((b) => b.id === id) : null;
+      const requiredCats: string[] = kind === 'bill' && x ? (settings.required[x.category] || []) : [];
       const cats =
         kind === 'bill' && x
-          ? [
-              ...new Set([
-                ...(settings.required[x.category] || []),
-                'purchase_order',
-                'measurement',
-                'quotation',
-                'photo',
-                'other',
-                'work_completion',
-                'gate_entry',
-                'store_entry',
-              ]),
-            ]
+          ? [...new Set([...requiredCats, 'purchase_order', 'measurement', 'quotation', 'photo', 'other', 'work_completion', 'gate_entry', 'store_entry'])]
           : kind === 'payment'
             ? ['payment_proof']
             : kind === 'task'
               ? ['completion_evidence', 'other']
               : null;
 
+      const uploadedDocs = kind && id ? docs.filter((d) => d[kind] === id) : [];
+      const uploadedCats = uploadedDocs.map((d) => d.category);
+      const doneCount = requiredCats.filter((c) => uploadedCats.includes(c)).length;
+
+      const DOC_DESC: Record<string, string> = {
+        invoice: 'Original vendor invoice / bill',
+        signed_approval: 'Signed approval letter from authority',
+        gate_entry: 'Gate register entry / gate pass',
+        store_entry: 'Store inward entry / GRN',
+        work_completion: 'Work completion certificate or report',
+        purchase_order: 'Purchase order (if available)',
+        measurement: 'Measurement book / site measurement sheet',
+        quotation: 'Vendor quotation / rate comparison',
+        photo: 'Site or work photo evidence',
+        payment_proof: 'Bank UTR / payment receipt',
+        completion_evidence: 'Proof of task completion',
+        other: 'Any other relevant document',
+      };
+
       return (
         <>
           <div className="modalhead">
-            <h2>Upload document</h2>
-            {closeBtn}
+            <h2>Attach documents{kind && id ? ` · ${kind.toUpperCase()}-${id}` : ''}</h2>
+            {kind && id ? (
+              <button type="button" className="btn primary" onClick={() => openDetail(kind, id)}>Done</button>
+            ) : closeBtn}
           </div>
+
+          {kind === 'bill' && requiredCats.length > 0 && (
+            <div style={{ marginBottom: 12, padding: '10px 12px', background: 'var(--surface2,#f5f5f5)', borderRadius: 8, border: '1px solid var(--border,#ddd)' }}>
+              <div style={{ fontWeight: 600, marginBottom: 6, fontSize: 13 }}>
+                {x?.category ? nice(x.category) : ''} bill — required documents&nbsp;
+                <span style={{ color: doneCount === requiredCats.length ? 'green' : '#c0392b' }}>
+                  ({doneCount}/{requiredCats.length} uploaded)
+                </span>
+              </div>
+              <div style={{ height: 6, background: '#ddd', borderRadius: 4, marginBottom: 10, overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: `${requiredCats.length ? (doneCount / requiredCats.length) * 100 : 0}%`, background: doneCount === requiredCats.length ? 'green' : '#e67e22', borderRadius: 4, transition: 'width 0.3s' }} />
+              </div>
+              {requiredCats.map((c) => {
+                const done = uploadedCats.includes(c);
+                return (
+                  <div key={c} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 6 }}>
+                    {done && <span style={{ fontSize: 16, marginTop: 1 }}>✅</span>}
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{nice(c)}</div>
+                      <div style={{ fontSize: 12, color: '#666' }}>{DOC_DESC[c] || ''}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {kind === 'bill' && (
+            <details style={{ marginBottom: 10, fontSize: 12, color: '#555' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Optional documents bhi attach kar sakte ho ▾</summary>
+              <div style={{ marginTop: 6, paddingLeft: 8 }}>
+                {['purchase_order', 'measurement', 'quotation', 'photo', 'other'].map((c) => (
+                  <div key={c} style={{ marginBottom: 4 }}>
+                    <strong>{nice(c)}:</strong> {DOC_DESC[c]}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+
           <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (_d, fd) => {
-                  if (kind && id) fd.append(kind, String(id));
-                  return api('documents', fd);
-                },
-                kind && id ? () => openDetail(kind, id) : undefined
-              )
-            }
+            key={uploadedDocs.length}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSubmitting(true);
+              setFormError('');
+              const fd = new FormData(e.currentTarget);
+              if (kind && id) fd.append(kind, String(id));
+              try {
+                await api('documents', fd);
+                const dc = await api<Doc[]>('documents');
+                setDocs(dc);
+                toast('Document uploaded — attach another or click Done');
+                (e.target as HTMLFormElement).reset();
+              } catch (err) {
+                setFormError((err as Error).message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
           >
             <div className="formgrid">
               <label className="field wide">
@@ -2519,7 +2593,7 @@ export default function OneDeskApp() {
                   <select name="category" defaultValue={cats[0]}>
                     {cats.map((c) => (
                       <option key={c} value={c}>
-                        {nice(c)}
+                        {nice(c)}{requiredCats.includes(c) && !uploadedCats.includes(c) ? ' (required)' : ''}{requiredCats.includes(c) && uploadedCats.includes(c) ? ' ✅' : ''}
                       </option>
                     ))}
                   </select>
@@ -2565,7 +2639,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Upload
+                {submitting ? 'Uploading…' : 'Upload'}
               </button>
             </div>
           </form>
@@ -2580,7 +2654,7 @@ export default function OneDeskApp() {
             <h2>Add vendor</h2>
             {closeBtn}
           </div>
-          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('vendors', d))}>
+          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('vendors', d), undefined, async () => { const vn = await api<Vendor[]>('vendors'); setVendors(vn); })}>
             <div className="formgrid">
               <label className="field">
                 Institution
@@ -2591,7 +2665,7 @@ export default function OneDeskApp() {
                         {label}
                       </option>
                     ))}
-                    <option value="SIU">SIU</option>
+                    <option value="SIU">SIU â€” Saroj International University</option>
                   </select>
                 ) : (
                   <input name="org" defaultValue={me.org} readOnly />
@@ -2631,7 +2705,7 @@ export default function OneDeskApp() {
             <h2>Create employee account</h2>
             {closeBtn}
           </div>
-          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('staff', d))}>
+          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('staff', d), undefined, async () => { const st = await api<User[]>('staff'); setStaff(st); })}>
             <div className="formgrid">
               <label className="field">
                 Full name
@@ -2660,7 +2734,7 @@ export default function OneDeskApp() {
                     </option>
                   ))}
                   <option value="GROUP">GROUP — Group-wide (Admin / CEO / Chairman)</option>
-                  <option value="SIU">SIU</option>
+                  <option value="SIU">SIU â€” Saroj International University</option>
                 </select>
               </label>
               <label className="field">
@@ -2699,6 +2773,8 @@ export default function OneDeskApp() {
             onSubmit={(e) =>
               handleModalSubmit(e, (d) =>
                 api(`staff/${modal.id}`, {
+                  name: d.name,
+                  dept: d.dept,
                   role: d.role,
                   active: d.active === '1',
                   permissions: Object.fromEntries(
@@ -2709,6 +2785,14 @@ export default function OneDeskApp() {
             }
           >
             <div className="formgrid">
+              <label className="field">
+                Full name
+                <input name="name" defaultValue={x.name} required />
+              </label>
+              <label className="field">
+                Department
+                <input name="dept" defaultValue={x.dept} required />
+              </label>
               <label className="field">
                 Role
                 <select name="role" defaultValue={x.role}>
@@ -2792,6 +2876,32 @@ export default function OneDeskApp() {
               </button>
             </div>
           </form>
+        </>
+      );
+    }
+
+    if (modal.type === 'confirm') {
+      const { message, onConfirm } = modal;
+      return (
+        <>
+          <div className="modalhead"><h2>Are you sure?</h2>{closeBtn}</div>
+          <p style={{ margin: '12px 0 20px' }}>{message}</p>
+          {formError && <p className="error">{formError}</p>}
+          <div className="actions">
+            <button type="button" className="btn" onClick={() => setModal(null)}>Cancel</button>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                setFormError('');
+                try { await onConfirm(); } catch (err) { setFormError((err as Error).message); } finally { setSubmitting(false); }
+              }}
+            >
+              {submitting ? 'Deletingâ€¦' : 'Yes, delete'}
+            </button>
+          </div>
         </>
       );
     }

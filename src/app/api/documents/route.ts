@@ -143,7 +143,6 @@ export async function POST(req: NextRequest) {
         task: task || null,
         payment: payment || null,
       });
-      await db.collection('file_blobs').insertOne({ id: newId, data: buf });
       await audit(db, u, 'upload', 'document', newId, title);
       return NextResponse.json({ id: newId });
     } catch (err) {

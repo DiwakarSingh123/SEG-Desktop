@@ -17,6 +17,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
     const active = d.active !== undefined ? (d.active ? 1 : 0) : old.active;
     const role = String(d.role ?? old.role);
+    const name = String(d.name ?? old.name).trim() || String(old.name);
+    const dept = String(d.dept ?? old.dept).trim() || String(old.dept);
     const perms = (d.permissions ?? JSON.parse(old.permissions || '{}')) as Record<string, unknown>;
     if (
       !ROLES.includes(role as (typeof ROLES)[number]) ||
@@ -43,7 +45,7 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 
     await db
       .collection('users')
-      .updateOne({ id }, { $set: { active, role, permissions: JSON.stringify(perms) } });
+      .updateOne({ id }, { $set: { active, role, permissions: JSON.stringify(perms), name, dept } });
     await db.collection('sessions').deleteMany({ user_id: id });
     await audit(db, u, 'update_access', 'user', id, JSON.stringify({ role, active, permissions: perms }));
 
