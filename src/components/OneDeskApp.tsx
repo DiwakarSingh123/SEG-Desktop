@@ -162,16 +162,16 @@ type BucketItem =
   | (Task & { kind: 'task' });
 
 const PAGES = [
-  ['home', 'Overview', '🏠'],
-  ['bucket', 'My Bucket', '📥'],
-  ['bills', 'Bills', '🧾'],
-  ['payments', 'Payments', '💳'],
-  ['drive', 'Official Drive', '📁'],
-  ['tasks', 'Assignments', '✅'],
-  ['vendors', 'Vendors', '🏢'],
-  ['reports', 'MIS & Ageing', '📊'],
-  ['admin', 'Users & SLA', '⚙️'],
-  ['audit', 'Audit history', '🕒'],
+  ['home', 'Overview', '⌂'],
+  ['bucket', 'My Bucket', '▣'],
+  ['bills', 'Bills', '▤'],
+  ['payments', 'Payments', '₹'],
+  ['drive', 'Official Drive', '▰'],
+  ['tasks', 'Assignments', '✓'],
+  ['vendors', 'Vendors', '◈'],
+  ['reports', 'MIS & Ageing', '▥'],
+  ['admin', 'Users & SLA', '⚙'],
+  ['audit', 'Audit history', '◷'],
 ] as const;
 
 const PERM_DEFAULTS: Record<string, string[]> = {
