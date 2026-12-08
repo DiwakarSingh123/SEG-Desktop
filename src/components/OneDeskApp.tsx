@@ -175,7 +175,17 @@ const PAGES = [
 ] as const;
 
 const PERM_DEFAULTS: Record<string, string[]> = {
-  employee: ['bill_create', 'bill_view', 'task_view', 'drive_upload', 'drive_view'],
+  admin: ['bill_create','bill_view','payment_view','task_create','task_view','drive_upload','drive_view','report_view','vendor_manage'],
+  chairman: ['bill_create','bill_view','payment_view','task_create','task_view','drive_upload','drive_view','report_view','vendor_manage'],
+  ceo: ['bill_create','bill_view','payment_view','task_create','task_view','drive_upload','drive_view','report_view','vendor_manage'],
+  finance: ['bill_view','payment_view','task_view','drive_view','report_view'],
+  accounts: ['bill_view','payment_view','task_view','drive_view','report_view'],
+  hod: ['bill_create','bill_view','task_create','task_view','drive_upload','drive_view','report_view'],
+  purchase: ['bill_create','bill_view','task_view','drive_upload','drive_view'],
+  store: ['bill_view','task_view','drive_view'],
+  gate: ['bill_view','task_view','drive_view'],
+  employee: ['bill_create','bill_view','task_view','drive_upload','drive_view'],
+  auditor: ['bill_view','payment_view','task_view','drive_view','report_view'],
 };
 
 const money = (x: number | string | null | undefined) =>
@@ -239,6 +249,39 @@ async function api<T = unknown>(path: string, body?: unknown, method?: string): 
   return d as T;
 }
 
+const NAV_ICONS: Record<string, string> = {
+  home: 'M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6',
+  bucket: 'M4 7h16l-1.5 12a2 2 0 0 1-2 1.7H7.5a2 2 0 0 1-2-1.7L4 7zM8 7a4 4 0 0 1 8 0',
+  bills: 'M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6',
+  payments: 'M7 5h10M7 9h10M7 5c6 0 6 7 0 7h-1l8 7',
+  drive: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z',
+  tasks: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9',
+  vendors: 'M4 21V9l8-5 8 5v12M9 21v-6h6v6M9 11h.01M15 11h.01',
+  reports: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  admin: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  audit: 'M12 8v5l3 2M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  close: 'M6 6l12 12M18 6L6 18',
+  key: 'M21 2l-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.8 7.8 5.5 5.5 0 0 1 7.8-7.8zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3',
+  out: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+};
+const Spin = () => <span className="btn-spin" />;
+const NavIcon = ({ n, size = 16 }: { n: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={NAV_ICONS[n]} /></svg>
+);
+function useNavDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dn = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
+    const kd = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('mousedown', dn);
+    document.addEventListener('keydown', kd);
+    return () => { document.removeEventListener('mousedown', dn); document.removeEventListener('keydown', kd); };
+  }, [open, close]);
+  return ref;
+}
+
 type ModalState =
   | null
   | { type: 'detail'; kind: 'bill' | 'payment' | 'task'; id: number; history: AuditRow[] }
@@ -292,6 +335,12 @@ export default function OneDeskApp() {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const [sheetRows, setSheetRows] = useState<Payment[] | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [userOpen, setUserOpen] = useState(false);
+  const [navDrawer, setNavDrawer] = useState(false);
+  const [navScrolled, setNavScrolled] = useState(false);
+  const moreRef = useNavDismiss(moreOpen, useCallback(() => setMoreOpen(false), []));
+  const userRef = useNavDismiss(userOpen, useCallback(() => setUserOpen(false), []));
 
   const toast = useCallback((s: string) => {
     setToastMsg(s);
@@ -307,7 +356,7 @@ export default function OneDeskApp() {
       if (!u) return false;
       const o = JSON.parse(u.permissions || '{}') as Record<string, boolean>;
       if (Object.prototype.hasOwnProperty.call(o, p)) return Boolean(o[p]);
-      return ['admin', 'chairman', 'ceo'].includes(u.role) || Boolean(PERM_DEFAULTS[u.role]?.includes(p));
+      return Boolean(PERM_DEFAULTS[u.role]?.includes(p));
     },
     [me]
   );
@@ -454,6 +503,13 @@ export default function OneDeskApp() {
       dlg.close();
     }
   }, [modal]);
+
+  useEffect(() => {
+    const onScroll = () => setNavScrolled(window.scrollY > 4);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const bucketItems = useMemo<BucketItem[]>(
     () => [
@@ -1170,7 +1226,7 @@ export default function OneDeskApp() {
                 {formError && <p className="error">{formError}</p>}
                 <div className="actions">
                   <button type="button" className="btn" onClick={() => setPayNowBillId(null)}>Cancel</button>
-                  <button className="btn primary" disabled={submitting}>Pay via Easebuzz</button>
+                  <button className="btn primary" disabled={submitting}>{submitting&&<Spin/>}Pay via Easebuzz</button>
                 </div>
               </form>
             </section>
@@ -1728,7 +1784,7 @@ export default function OneDeskApp() {
     if (page === 'newbill') {
       return (
         <section className="panel">
-          <h2>Create new bill</h2>
+          <h2>Create New Bill</h2>
           <form onSubmit={async (e) => {
             e.preventDefault(); setSubmitting(true); setFormError('');
             const fd = new FormData(e.currentTarget);
@@ -1799,7 +1855,7 @@ export default function OneDeskApp() {
                 >
                   <option value="">Select vendor</option>
                   {vendors
-                    .filter((x) => x.org === (newBillOrg || (INSTITUTIONS.some(([c]) => c === me.org) ? me.org : INSTITUTIONS[0][0])))
+                    .filter(() => true)
                     .map((x) => (<option key={x.id} value={String(x.id)}>{x.name} - {x.org}</option>))}
                 </select>
               </label>
@@ -1808,29 +1864,29 @@ export default function OneDeskApp() {
                   {Object.keys(settings.required).map((x) => (<option key={x} value={x}>{nice(x)}</option>))}
                 </select>
               </label>
-              <label className="field">Invoice number <input name="invoice" required /></label>
-              <label className="field">Invoice date <input name="invoice_date" type="date" defaultValue={today()} required /></label>
-              <label className="field">Received date <input name="received" type="date" defaultValue={today()} required /></label>
-              <label className="field wide">Work / purchase title <input name="title" required /></label>
+              <label className="field">Invoice Number <input name="invoice" required /></label>
+              <label className="field">Invoice Date <input name="invoice_date" type="date" defaultValue={today()} required /></label>
+              <label className="field">Received Date <input name="received" type="date" defaultValue={today()} required /></label>
+              <label className="field wide">Work / Purchase Title <input name="title" required /></label>
               <label className="field wide">Description <textarea name="description" rows={3} /></label>
-              <label className="field">Gross invoice amount (Rs) <input name="gross" type="number" min="0" step="0.01" required /></label>
-              <label className="field">Past payment / deductions (Rs) <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label>
-              <label className="field">Recommended first release (Rs) <input name="requested" type="number" min="0" step="0.01" defaultValue="0" required /></label>
-              <label className="field">CEO reviewer
+              <label className="field">Gross Invoice Amount (Rs) <input name="gross" type="number" min="0" step="0.01" required /></label>
+              <label className="field">Past Payment / Deductions (Rs) <input name="deductions" type="number" min="0" step="0.01" defaultValue="0" /></label>
+              <label className="field">Recommended First Release (Rs) <input name="requested" type="number" min="0" step="0.01" defaultValue="0" required /></label>
+              <label className="field">CEO Reviewer
                 <select name="ceo" required defaultValue="">
                   {staffOpts('ceo').map(([val, lbl]) => (<option key={String(val)} value={String(val)}>{lbl}</option>))}
                 </select>
               </label>
-              <label className="field">Chairman
+              <label className="field">Chairman Review
                 <select name="chairman" required defaultValue="">
                   {staffOpts('chairman').map(([val, lbl]) => (<option key={String(val)} value={String(val)}>{lbl}</option>))}
                 </select>
               </label>
-              <label className="field">Account holder / bank name <input name="vendor_account_name" value={newBillBank.account_name} onChange={(e) => setNewBillBank((b) => ({ ...b, account_name: e.target.value }))} placeholder="Account holder or bank name" /></label>
-              <label className="field">Vendor bank account number <input name="vendor_bank_account" value={newBillBank.bank_account} onChange={(e) => setNewBillBank((b) => ({ ...b, bank_account: e.target.value }))} placeholder="e.g. 1234567890" /></label>
-              <label className="field">Vendor IFSC code <input name="vendor_ifsc" value={newBillBank.ifsc} onChange={(e) => setNewBillBank((b) => ({ ...b, ifsc: e.target.value }))} placeholder="e.g. SBIN0001234" /></label>
+              <label className="field">Account Holder / Bank Name <input name="vendor_account_name" value={newBillBank.account_name} onChange={(e) => setNewBillBank((b) => ({ ...b, account_name: e.target.value }))} placeholder="Account holder or bank name" /></label>
+              <label className="field">Vendor Bank Account Number <input name="vendor_bank_account" value={newBillBank.bank_account} onChange={(e) => setNewBillBank((b) => ({ ...b, bank_account: e.target.value }))} placeholder="e.g. 1234567890" /></label>
+              <label className="field">Vendor IFSC Code <input name="vendor_ifsc" value={newBillBank.ifsc} onChange={(e) => setNewBillBank((b) => ({ ...b, ifsc: e.target.value }))} placeholder="e.g. SBIN0001234" /></label>
               <label className="field">Vendor UPI ID <input name="vendor_upi" value={newBillBank.upi} onChange={(e) => setNewBillBank((b) => ({ ...b, upi: e.target.value }))} placeholder="e.g. vendor@upi" /></label>
-              <label className="field">Vendor payment QR code <input name="qr_file" type="file" accept="image/*,.pdf" /></label>
+              <label className="field">Vendor Payment QR Code <input name="qr_file" type="file" accept="image/*,.pdf" /></label>
               <label className="field">Document type
                 <select name="doc_category" defaultValue="invoice">
                   <option value="invoice">Invoice</option>
@@ -1847,7 +1903,7 @@ export default function OneDeskApp() {
             {formError && <p className="error">{formError}</p>}
             <div className="actions">
               <button type="button" className="btn" onClick={() => setPage('bills')}>Cancel</button>
-              <button className="btn primary" disabled={submitting}>Create draft</button>
+              <button className="btn primary" disabled={submitting}>{submitting&&<Spin/>}Create draft</button>
             </div>
           </form>
         </section>
@@ -1888,7 +1944,7 @@ export default function OneDeskApp() {
             {formError && <p className="error">{formError}</p>}
             <div className="actions">
               <button type="button" className="btn" onClick={() => setPage('vendors')}>Cancel</button>
-              <button className="btn primary" disabled={submitting}>Save vendor</button>
+              <button className="btn primary" disabled={submitting}>{submitting&&<Spin/>}Save vendor</button>
             </div>
           </form>
         </section>
@@ -2468,7 +2524,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                {nice(act)}
+                {submitting&&<Spin/>}{nice(act)}
               </button>
             </div>
           </form>
@@ -2529,7 +2585,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Save
+                {submitting&&<Spin/>}Save
               </button>
             </div>
           </form>
@@ -2611,7 +2667,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Save
+                {submitting&&<Spin/>}Save
               </button>
             </div>
           </form>
@@ -2649,7 +2705,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Save
+                {submitting&&<Spin/>}Save
               </button>
             </div>
           </form>
@@ -2683,58 +2739,141 @@ export default function OneDeskApp() {
       );
     }
 
-    if (modal.type === 'newpay') {
-      const b = bills.find((x) => x.id === modal.id);
-      if (!b) return null;
-      const avail = Math.max(0, b.approved - b.paid - b.reserved);
+    if (modal.type === 'upload') {
+      const { kind, id } = modal;
       return (
         <>
           <div className="modalhead">
-            <h2>Prepare payment — BILL-{b.id}</h2>
+            <h2>Attach document{kind && id ? ` — ${kind.toUpperCase()}-${id}` : ''}</h2>
             {closeBtn}
           </div>
           <form
-            onSubmit={(e) =>
-              handleModalSubmit(
-                e,
-                (d) => api('payments', { ...d, bill: b.id }),
-                () => {
-                  setModal(null);
-                  setPage('payments');
-                },
-                refreshPayments
-              )
-            }
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSubmitting(true);
+              setFormError('');
+              const fd = new FormData(e.currentTarget);
+              if (kind && id) fd.append(kind, String(id));
+              try {
+                await api('documents', fd);
+                setModal(null);
+                await refreshDocs();
+                toast('Document uploaded');
+              } catch (err) {
+                setFormError((err as Error).message);
+              } finally {
+                setSubmitting(false);
+              }
+            }}
           >
             <div className="formgrid">
-              <label className="field">
-                Release amount (₹)
-                <input
-                  name="amount"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  defaultValue={(avail / 100).toFixed(2)}
-                  required
-                />
-              </label>
-              <label className="field">
-                Scheduled release date (optional)
-                <input name="release_date" type="date" />
-              </label>
               <label className="field wide">
-                Remarks
-                <textarea name="remarks" />
+                Document title
+                <input name="title" required />
+              </label>
+              <label className="field">
+                Category
+                <select name="category" defaultValue="other">
+                  <option value="invoice">Invoice</option>
+                  <option value="signed_approval">Signed approval</option>
+                  <option value="gate_entry">Gate entry</option>
+                  <option value="store_entry">Store entry</option>
+                  <option value="work_completion">Work completion</option>
+                  <option value="payment_proof">Payment proof</option>
+                  <option value="completion_evidence">Completion evidence</option>
+                  <option value="quotation">Quotation</option>
+                  <option value="photo">Photo</option>
+                  <option value="other">Other</option>
+                </select>
+              </label>
+              {!kind && (
+                <label className="field">
+                  Visibility
+                  <select name="visibility" defaultValue="private">
+                    <option value="private">Private (owner only)</option>
+                    <option value="department">Department</option>
+                    <option value="institution">Institution</option>
+                  </select>
+                </label>
+              )}
+              {!kind && (
+                <label className="field">
+                  Employee (owner)
+                  <select name="owner" defaultValue={String(me.id)}>
+                    {staff.filter((s) => s.active).map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name} · {s.org}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="field wide">
+                File
+                <input name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.txt,.csv" required />
               </label>
             </div>
             {formError && <p className="error">{formError}</p>}
             <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal(null)}>
-                Cancel
-              </button>
-              <button className="btn primary" disabled={submitting}>
-                Authorise release
-              </button>
+              <button type="button" className="btn" onClick={() => setModal(null)}>Cancel</button>
+              <button className="btn primary" disabled={submitting}>{submitting&&<Spin/>}Upload</button>
+            </div>
+          </form>
+        </>
+      );
+    }
+
+    if (modal.type === 'newtask') {
+      return (
+        <>
+          <div className="modalhead">
+            <h2>Assign work / meeting point</h2>
+            {closeBtn}
+          </div>
+          <form onSubmit={(e) => handleModalSubmit(e, (d) => api('tasks', d), undefined, refreshTasks)}>
+            <div className="formgrid">
+              <label className="field wide">
+                Title
+                <input name="title" required />
+              </label>
+              <label className="field wide">
+                Description
+                <textarea name="description" rows={3} />
+              </label>
+              <label className="field">
+                Type
+                <select name="kind" defaultValue="assignment">
+                  <option value="assignment">Assignment</option>
+                  <option value="meeting_point">Meeting point</option>
+                  <option value="document_request">Document request</option>
+                  <option value="project">Project</option>
+                </select>
+              </label>
+              <label className="field">
+                Priority
+                <select name="priority" defaultValue="normal">
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </label>
+              <label className="field">
+                Accountable employee
+                <select name="assignee" required defaultValue="">
+                  {staffOpts().map(([val, lbl]) => (
+                    <option key={String(val)} value={String(val)}>{lbl}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Deadline
+                <input name="due" type="date" required />
+              </label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setModal(null)}>Cancel</button>
+              <button className="btn primary" disabled={submitting}>{submitting&&<Spin/>}Assign</button>
             </div>
           </form>
         </>
@@ -2814,7 +2953,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Save changes
+                {submitting&&<Spin/>}Save changes
               </button>
             </div>
           </form>
@@ -2853,7 +2992,7 @@ export default function OneDeskApp() {
                 Cancel
               </button>
               <button className="btn primary" disabled={submitting}>
-                Save
+                {submitting&&<Spin/>}Save
               </button>
             </div>
           </form>
@@ -2864,123 +3003,79 @@ export default function OneDeskApp() {
     return null;
   };
 
+  const visibleNavItems = PAGES.filter((x) => visible(x[0]));
+  const inBar = visibleNavItems.slice(0, 7);
+  const inMore = visibleNavItems.slice(7);
+  const moreActive = inMore.some((x) => x[0] === page);
+  const initials = me.name.split(' ').map((w: string) => w[0]).slice(0, 2).join('').toUpperCase();
+  const navIconKey: Record<string, string> = { home:'home',bucket:'bucket',bills:'bills',payments:'payments',drive:'drive',tasks:'tasks',vendors:'vendors',reports:'reports',admin:'admin',audit:'audit' };
+  const navLink = (x: readonly [string, string, string]) => (
+    <button key={x[0]} className={`od-link ${x[0] === page ? 'od-on' : ''}`} onClick={() => { setMoreOpen(false); setNavDrawer(false); navigate(x[0]); }}>
+      <NavIcon n={navIconKey[x[0]] || 'home'} />{x[1]}
+    </button>
+  );
+
   return (
     <>
-      <div className="shell">
-        <aside className="side">
-          <div className="brand">
-            <span className="logo">S</span>
-            <div>
-              SEG OneDesk
-              <div className="sub">Management workspace</div>
-            </div>
-          </div>
-          <nav className="nav">
-            {PAGES.filter((x) => visible(x[0])).map((x) => (
-              <button
-                key={x[0]}
-                className={x[0] === page ? 'active' : ''}
-                onClick={() => navigate(x[0])}
-              >
-                <span className="sym">{x[2]}</span>
-                {x[1]}
-              </button>
-            ))}
-          </nav>
-          <div className="profile">
-            <strong>{me.name}</strong>
-            <small className="muted">
-              {nice(me.role)} · {me.org}
-            </small>
-            <div className="actions">
-              <button type="button" className="btn" onClick={() => setModal({ type: 'password' })}>
-                Password
-              </button>
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  await api('logout', {});
-                  setMe(null);
-                }}
-              >
-                Sign out
-              </button>
-            </div>
-          </div>
-        </aside>
-
-        <main className="main">
-          <header className="top">
-            <div>
-              <h1>{pageTitle}</h1>
-              <div className="sub">
-                {me.org} · {nice(me.role)} · India Standard Time
+      <div className="shell od-root">
+        <header className={`od-top ${navScrolled ? 'od-scrolled' : ''}`}>
+          <div className="od-bar">
+            <button type="button" className="od-iconbtn od-burger" onClick={() => setNavDrawer((d) => !d)}>
+              <NavIcon n={navDrawer ? 'close' : 'menu'} size={19} />
+            </button>
+            <a className="od-brand" href="/" onClick={(e) => { e.preventDefault(); navigate('home'); }}>
+              <div className="od-logo">S</div>
+              <div><b>SEG OneDesk</b><span>Management workspace</span></div>
+            </a>
+            <nav className="od-nav">
+              {inBar.map((x) => navLink(x))}
+              {inMore.length > 0 && (
+                <div className="od-dd" ref={moreRef as React.RefObject<HTMLDivElement>}>
+                  <button type="button" className={`od-link ${moreActive ? 'od-on' : ''}`} onClick={() => setMoreOpen((o) => !o)}>
+                    More <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{display:'inline',marginLeft:3,verticalAlign:'middle'}}><path d="M6 9l6 6 6-6" /></svg>
+                  </button>
+                  {moreOpen && (
+                    <div className="od-menu od-left">
+                      {inMore.map((x) => navLink(x))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </nav>
+            <div className="od-right-side">
+              <div className="od-dd" ref={userRef as React.RefObject<HTMLDivElement>}>
+                <button type="button" className={`od-user ${userOpen ? 'od-open' : ''}`} onClick={() => setUserOpen((o) => !o)}>
+                  <span className="od-avatar">{initials}</span>
+                  <span className="od-meta"><b>{me.name}</b><small>{nice(me.role)} · {me.org}</small></span>
+                </button>
+                {userOpen && (
+                  <div className="od-menu od-right">
+                    <div className="od-menu-head"><b>{me.name}</b><small>{nice(me.role)} · {me.org}</small></div>
+                    <hr />
+                    <button type="button" className="od-link" onClick={() => { setUserOpen(false); setModal({ type: 'password' }); }}><NavIcon n="key" />Change password</button>
+                    <button type="button" className="od-link od-danger" onClick={async () => { setUserOpen(false); await api('logout', {}); setMe(null); }}><NavIcon n="out" />Sign out</button>
+                  </div>
+                )}
               </div>
             </div>
+          </div>
+          <div className={`od-drawer ${navDrawer ? 'od-open' : ''}`}>
+            <div className="od-drawer-in">{visibleNavItems.map((x) => navLink(x))}</div>
+          </div>
+        </header>
+        <main className="main">
+          <header className="top">
+            <div><h1>{pageTitle}</h1><div className="sub">{me.org} · {nice(me.role)} · India Standard Time</div></div>
             <div className="toolbar">
-              <span className="notification">{overdueInMyBucket} overdue in my bucket</span>
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  try {
-                    await refresh();
-                    toast('Updated');
-                  } catch (err) {
-                    toast((err as Error).message);
-                  }
-                }}
-              >
-                Refresh
-              </button>
-              <button
-                type="button"
-                className="btn mobileonly"
-                onClick={async () => {
-                  await api('logout', {});
-                  setMe(null);
-                }}
-              >
-                Sign out
-              </button>
-              <button
-                type="button"
-                className="btn mobileonly"
-                onClick={() => setModal({ type: 'password' })}
-              >
-                Password
-              </button>
+              <button type="button" className="btn mobileonly" onClick={async () => { await api('logout', {}); setMe(null); }}>Sign out</button>
+              <button type="button" className="btn mobileonly" onClick={() => setModal({ type: 'password' })}>Password</button>
             </div>
           </header>
-
           <div id="content">{renderMainContent()}</div>
         </main>
-
-        <nav className="mobilebar">
-          {PAGES.filter((x) => ['home', 'bucket', 'bills', 'payments', 'drive', 'tasks'].includes(x[0]) && visible(x[0])).map(
-            (x) => (
-              <button
-                key={x[0]}
-                className={x[0] === page ? 'active' : ''}
-                onClick={() => navigate(x[0])}
-              >
-                <span>{x[2]}</span>
-                {x[1] === 'Assignments' ? 'Tasks' : x[1] === 'Official Drive' ? 'Drive' : x[1]}
-              </button>
-            )
-          )}
-        </nav>
       </div>
 
-      <dialog
-        ref={dialogRef}
-        id="dialog"
-        onCancel={(e) => {
-          e.preventDefault();
-          setModal(null);
-        }}
-      >
+      <dialog ref={dialogRef} id="dialog" onCancel={(e) => { e.preventDefault(); setModal(null); }}>
         <div id="dialogBody">{renderModalContent()}</div>
       </dialog>
 

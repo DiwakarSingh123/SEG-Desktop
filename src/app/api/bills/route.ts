@@ -77,8 +77,8 @@ export async function POST(req: NextRequest) {
     }
 
     const vendorId = Number(d.vendor);
-    const v = await db.collection('vendors').findOne({ id: vendorId, org });
-    if (!v) fail('Select a vendor from this institution');
+    const v = await db.collection('vendors').findOne({ id: vendorId });
+    if (!v) fail('Invalid vendor selected');
 
     const gross = parseMoney(d.gross);
     const ded = parseMoney(d.deductions ?? 0);

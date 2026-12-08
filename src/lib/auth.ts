@@ -94,6 +94,7 @@ export function inScope(u: UserRow, org: string, dept?: string | null): boolean 
   if (u.org !== org) return false;
   if (!dept) return true;
   if (['finance', 'accounts', 'purchase', 'store', 'gate', 'auditor'].includes(u.role)) return true;
+  if (u.role === 'hod') return u.dept === dept;
   return u.dept === dept;
 }
 

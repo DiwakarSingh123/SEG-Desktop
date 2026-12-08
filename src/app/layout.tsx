@@ -11,6 +11,7 @@ export const metadata: Metadata = {
     title: 'SEG OneDesk',
   },
   icons: {
+    icon: '/icon-192.png',
     apple: '/icon-192.png',
   },
 };

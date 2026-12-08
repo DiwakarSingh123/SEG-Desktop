@@ -95,8 +95,12 @@ export async function POST(req: NextRequest) {
       org = String(b.org);
       dept = String(b.dept);
       owner = Number(b.creator);
-      if (b.status !== 'draft' || b.creator !== u.id || !DOC_TYPES.has(category)) {
-        fail('Only submitter can attach documents while bill is draft', 403);
+      if (
+        (b.status !== 'draft' && b.status !== 'pending') ||
+        b.creator !== u.id ||
+        !DOC_TYPES.has(category)
+      ) {
+        fail('Only submitter can attach documents while bill is in draft or pending', 403);
       }
     } else if (task) {
       const t = await getTask(db, u, task);

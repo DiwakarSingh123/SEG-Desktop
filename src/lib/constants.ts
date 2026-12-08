@@ -2,7 +2,14 @@ export const ROLES = [
   'admin',
   'chairman',
   'ceo',
+  'finance',
+  'accounts',
+  'hod',
+  'purchase',
+  'store',
+  'gate',
   'employee',
+  'auditor',
 ] as const;
 
 export const GLOBAL_ROLES = new Set(['admin', 'chairman', 'ceo']);
@@ -55,7 +62,14 @@ export const ROLE_PERMS: Record<string, Set<string>> = {
   admin: new Set(PERMS),
   chairman: new Set(PERMS),
   ceo: new Set(PERMS),
+  finance: new Set(['bill_view', 'payment_view', 'task_view', 'drive_view', 'report_view']),
+  accounts: new Set(['bill_view', 'payment_view', 'task_view', 'drive_view', 'report_view']),
+  hod: new Set(['bill_create', 'bill_view', 'task_create', 'task_view', 'drive_upload', 'drive_view', 'report_view']),
+  purchase: new Set(['bill_create', 'bill_view', 'task_view', 'drive_upload', 'drive_view']),
+  store: new Set(['bill_view', 'task_view', 'drive_view']),
+  gate: new Set(['bill_view', 'task_view', 'drive_view']),
   employee: new Set(['bill_create', 'bill_view', 'task_view', 'drive_upload', 'drive_view']),
+  auditor: new Set(['bill_view', 'payment_view', 'task_view', 'drive_view', 'report_view']),
 };
 
 export const SESSION_HOURS = 12;
