@@ -2961,6 +2961,91 @@ export default function OneDeskApp() {
       );
     }
 
+    if (modal.type === 'newpay') {
+      const x = bills.find((b) => b.id === modal.id);
+      if (!x) {
+        return (
+          <div className="modalhead">
+            <h2>Bill not found</h2>
+            {closeBtn}
+          </div>
+        );
+      }
+      const avail = x.approved - x.paid - x.reserved;
+      return (
+        <>
+          <div className="modalhead">
+            <h2>Prepare payment · BILL-{modal.id}</h2>
+            {closeBtn}
+          </div>
+          <form
+            onSubmit={(e) =>
+              handleModalSubmit(
+                e,
+                (d) => api<{ id: number }>('payments', { ...d, bill: modal.id }),
+                (r) => openDetail('payment', (r as { id: number }).id)
+              )
+            }
+          >
+            <div className="formgrid">
+              <div className="info wide">
+                Uncommitted approved balance: {money(avail)}. Enter the full available balance or a smaller amount.
+              </div>
+              <label className="field">
+                Release amount (₹)
+                <input
+                  name="amount"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  defaultValue={(avail / 100).toFixed(2)}
+                  required
+                />
+              </label>
+              <label className="field">
+                Scheduled release (optional)
+                <input name="release_date" type="date" />
+              </label>
+              <label className="field">
+                Chairman
+                <select name="chairman" required defaultValue={hasRole('chairman') ? String(me.id) : ''}>
+                  {staffOpts('chairman', x.org).map(([val, lbl]) => (
+                    <option key={String(val)} value={String(val)}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                Finance owner
+                <select name="finance" required defaultValue="">
+                  {staffOpts('finance', x.org).map(([val, lbl]) => (
+                    <option key={String(val)} value={String(val)}>
+                      {lbl}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field wide">
+                Remarks
+                <textarea name="remarks" />
+              </label>
+            </div>
+            {formError && <p className="error">{formError}</p>}
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => setModal(null)}>
+                Cancel
+              </button>
+              <button className="btn primary" disabled={submitting}>
+                {submitting && <Spin />}
+                {hasRole('chairman') ? 'Authorise release' : 'Send for authorisation'}
+              </button>
+            </div>
+          </form>
+        </>
+      );
+    }
+
     if (modal.type === 'password') {
       return (
         <>
@@ -3075,7 +3160,7 @@ export default function OneDeskApp() {
         </main>
       </div>
 
-      <dialog ref={dialogRef} id="dialog" onCancel={(e) => { e.preventDefault(); setModal(null); }}>
+      <dialog ref={dialogRef} id="dialog" onClick={(e) => { if (e.target === dialogRef.current) setModal(null); }} onCancel={(e) => { e.preventDefault(); setModal(null); }}>
         <div id="dialogBody">{renderModalContent()}</div>
       </dialog>
 
